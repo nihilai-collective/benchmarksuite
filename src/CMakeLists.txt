@@ -35,10 +35,16 @@ if (NOT BNCH_SWT_CUDA)
         elseif (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
             set(ASM_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/asm_output")
             file(MAKE_DIRECTORY ${ASM_OUTPUT_DIR})
+            file(TO_NATIVE_PATH "${ASM_OUTPUT_DIR}/" ASM_OUTPUT_DIR_NATIVE)
 
-            target_compile_options(benchmarksuite-main PRIVATE 
+            add_custom_target(benchmarksuite-main-asm-dir
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${ASM_OUTPUT_DIR}"
+            )
+            add_dependencies(benchmarksuite-main benchmarksuite-main-asm-dir)
+
+            target_compile_options(benchmarksuite-main PRIVATE
                 "/FAcs"
-                "/Fa${ASM_OUTPUT_DIR}/"
+                "/Fa${ASM_OUTPUT_DIR_NATIVE}"
             )
     
             message(STATUS "Assembly printing enabled for MSVC. Assembly files will be generated in: ${ASM_OUTPUT_DIR}")
@@ -57,6 +63,19 @@ endif()
 
 target_link_libraries(benchmarksuite-main PRIVATE benchmarksuite::benchmarksuite)
 
+include(FetchContent)
+
+set(SIMDJSON_DEVELOPER_MODE OFF CACHE BOOL "" FORCE)
+set(glaze_DEVELOPER_MODE OFF CACHE BOOL "" FORCE)
+set(glaze_ENABLE_FUZZING OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(simdjson GIT_REPOSITORY https://github.com/simdjson/simdjson.git GIT_TAG master GIT_SHALLOW TRUE SYSTEM)
+FetchContent_Declare(glaze GIT_REPOSITORY https://github.com/stephenberry/glaze.git GIT_TAG main GIT_SHALLOW TRUE SYSTEM)
+FetchContent_MakeAvailable(simdjson glaze)
+
+target_link_libraries(benchmarksuite-main PRIVATE simdjson::simdjson glaze::glaze)
+set_target_properties(benchmarksuite-main PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+
 set(BNCH_SWT_MSVC_COMPILER_OPTIONS
     /wd4820
     /wd5039
@@ -69,7 +88,8 @@ set(BNCH_SWT_MSVC_COMPILER_OPTIONS
 )
 
 set(BNCH_SWT_CLANG_COMPILER_OPTIONS
-    $<$<AND:$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>,$<NOT:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,23>>>:-Wno-lifetime-safety-lifetimebound-violation;-Wno-lifetime-safety-intra-tu-suggestions;-Wno-lifetime-safety-invalidation>
+    $<$<AND:$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>,$<NOT:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,23>>>:-Wno-lifetime-safety-lifetimebound-violation;-Wno-lifetime-safety-intra-tu-suggestions>
+    $<$<AND:$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>,$<NOT:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,23>>,$<VERSION_LESS:$<CXX_COMPILER_VERSION>,24>>:-Wno-lifetime-safety-invalidation>
     -Weverything
     -Wpedantic
     -Werror
@@ -81,6 +101,7 @@ set(BNCH_SWT_CLANG_COMPILER_OPTIONS
     -Wno-c++98-compat
     -Wno-c++20-compat
     -Wno-padded
+    -Wno-used-but-marked-unused
 )
 
 set(BNCH_SWT_GNU_COMPILER_OPTIONS
