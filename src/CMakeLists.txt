@@ -132,6 +132,8 @@ if (NOT BNCH_SWT_CUDA)
 
     target_link_libraries(benchmarksuite-string-arrays PRIVATE benchmarksuite::benchmarksuite Jsonifier::Jsonifier)
 
+    target_compile_features(benchmarksuite-string-arrays PRIVATE cxx_std_23)
+
     target_compile_definitions(benchmarksuite-string-arrays PRIVATE "BNCH_SWT_STRING_ARRAYS_DIR=\"${PROJECT_SOURCE_DIR}/data/string_arrays\"")
 
     target_compile_options(
