@@ -145,9 +145,12 @@ jobs:
         run: |
           sudo chmod +x /usr/local/bin/benchmarksuite-main
           sudo /usr/local/bin/benchmarksuite-main
+          sudo chmod +x /usr/local/bin/benchmarksuite-string-arrays
+          sudo /usr/local/bin/benchmarksuite-string-arrays
 
       - name: Run (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           & "C:/Program Files (x86)/benchmarksuite/bin/benchmarksuite-main.exe"
+          & "C:/Program Files (x86)/benchmarksuite/bin/benchmarksuite-string-arrays.exe"

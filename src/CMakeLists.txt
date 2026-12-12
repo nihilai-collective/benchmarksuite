@@ -140,4 +140,12 @@ if (NOT BNCH_SWT_CUDA)
         benchmarksuite-string-arrays PUBLIC
         ${BNCH_SWT_COMPILER_OPTIONS}
     )
+
+    install(
+        FILES
+            $<TARGET_FILE:benchmarksuite-string-arrays>
+        DESTINATION bin
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+        OPTIONAL
+    )
 endif()
