@@ -116,7 +116,7 @@ install(
 )
 
 if (NOT BNCH_SWT_CUDA)
-    set(BNCH_SWT_JSONIFIER_TAG "main" CACHE STRING "Jsonifier branch or tag for the string array benchmark.")
+    set(BNCH_SWT_JSONIFIER_TAG "cascade-vs-masked" CACHE STRING "Jsonifier branch or tag for the string array benchmark.")
 
     include(FetchContent)
     FetchContent_Declare(
