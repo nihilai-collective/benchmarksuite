@@ -114,3 +114,28 @@ install(
     DESTINATION bin
     OPTIONAL
 )
+
+if (NOT BNCH_SWT_CUDA)
+    set(BNCH_SWT_JSONIFIER_TAG "main" CACHE STRING "Jsonifier branch or tag for the string array benchmark.")
+
+    include(FetchContent)
+    FetchContent_Declare(
+        Jsonifier
+        GIT_REPOSITORY https://github.com/nihilai-collective/jsonifier.git
+        GIT_TAG ${BNCH_SWT_JSONIFIER_TAG}
+        GIT_SHALLOW TRUE
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(Jsonifier)
+
+    add_executable(benchmarksuite-string-arrays string_arrays.cpp)
+
+    target_link_libraries(benchmarksuite-string-arrays PRIVATE benchmarksuite::benchmarksuite Jsonifier::Jsonifier)
+
+    target_compile_definitions(benchmarksuite-string-arrays PRIVATE "BNCH_SWT_STRING_ARRAYS_DIR=\"${PROJECT_SOURCE_DIR}/data/string_arrays\"")
+
+    target_compile_options(
+        benchmarksuite-string-arrays PUBLIC
+        ${BNCH_SWT_COMPILER_OPTIONS}
+    )
+endif()
