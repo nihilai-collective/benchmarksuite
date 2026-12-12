@@ -116,6 +116,8 @@ install(
 )
 
 if (NOT BNCH_SWT_CUDA)
+    option(BNCH_SWT_CI_RUN "Use the looser CI convergence thresholds for the string array benchmark." OFF)
+
     set(BNCH_SWT_JSONIFIER_TAG "cascade-vs-masked" CACHE STRING "Jsonifier branch or tag for the string array benchmark.")
 
     include(FetchContent)
@@ -134,7 +136,7 @@ if (NOT BNCH_SWT_CUDA)
 
     target_compile_features(benchmarksuite-string-arrays PRIVATE cxx_std_23)
 
-    target_compile_definitions(benchmarksuite-string-arrays PRIVATE "BNCH_SWT_STRING_ARRAYS_DIR=\"${PROJECT_SOURCE_DIR}/data/string_arrays\"")
+    target_compile_definitions(benchmarksuite-string-arrays PRIVATE "BNCH_SWT_STRING_ARRAYS_DIR=\"${PROJECT_SOURCE_DIR}/data/string_arrays\"" "BNCH_SWT_CI_RUN=$<BOOL:${BNCH_SWT_CI_RUN}>")
 
     target_compile_options(
         benchmarksuite-string-arrays PUBLIC

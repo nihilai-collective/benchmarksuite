@@ -11,7 +11,17 @@
 #include <string>
 #include <vector>
 
-using stage_type = benchmarksuite::benchmark_stage<"string_arrays", benchmarksuite::stage_config_data{ .max_time_in_s = 10 }>;
+#if BNCH_SWT_CI_RUN
+inline constexpr double convergence_threshold{ 5.0 };
+inline constexpr double rse_threshold{ 10.0 };
+#else
+inline constexpr double convergence_threshold{ 2.5 };
+inline constexpr double rse_threshold{ 5.0 };
+#endif
+
+using stage_type = benchmarksuite::benchmark_stage<"string_arrays",
+	benchmarksuite::stage_config_data{
+		.convergence_threshold = convergence_threshold, .max_time_in_s = 10, .rse_threshold = rse_threshold, .include_non_converged_results = true }>;
 
 struct string_documents {
 	std::vector<std::string> documents{};
