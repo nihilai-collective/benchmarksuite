@@ -114,7 +114,7 @@ template<benchmarksuite::string_literal document_name, jsonifier::string_tail_mo
 	static constexpr benchmarksuite::string_literal generic_name{ "jsonifier-generic-" + tail_traits<tails>::name };
 	static constexpr benchmarksuite::string_literal parse_test_name{ document_name + "-parse" };
 
-	BNCH_SWT_HOST static void impl(jsonifier::jsonifier_core<>& parser, const string_documents& data) {
+	BNCH_SWT_NOINLINE static void impl(jsonifier::jsonifier_core<>& parser, const string_documents& data) {
 		std::string reused{};
 		stage_type::run_benchmark<parse_test_name, schema_aware_name, schema_aware_parse_fresh<tails>>(parser, data);
 		stage_type::run_benchmark<parse_test_name, generic_name, generic_parse_fresh<tails>>(parser, data);
@@ -144,7 +144,7 @@ template<benchmarksuite::string_literal document_name> struct string_array_test 
 		std::cout << stage_type::get_test_results(test_name).to_markdown() << std::endl;
 	}
 
-	BNCH_SWT_HOST static void impl(jsonifier::jsonifier_core<>& parser) {
+	BNCH_SWT_NOINLINE static void impl(jsonifier::jsonifier_core<>& parser) {
 		std::cerr << "loading " << document_name.operator std::string_view() << std::endl;
 		const string_documents data{ load(parser) };
 		std::cerr << "running " << document_name.operator std::string_view() << " with " << data.documents.size() << " documents" << std::endl;
