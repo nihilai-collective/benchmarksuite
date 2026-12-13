@@ -145,7 +145,9 @@ template<benchmarksuite::string_literal document_name> struct string_array_test 
 	}
 
 	BNCH_SWT_HOST static void impl(jsonifier::jsonifier_core<>& parser) {
+		std::cerr << "loading " << document_name.operator std::string_view() << std::endl;
 		const string_documents data{ load(parser) };
+		std::cerr << "running " << document_name.operator std::string_view() << " with " << data.documents.size() << " documents" << std::endl;
 		tail_contender<document_name, jsonifier::string_tail_modes::cascade>::impl(parser, data);
 		tail_contender<document_name, jsonifier::string_tail_modes::buffered>::impl(parser, data);
 #if JSONIFIER_AVX512
@@ -169,9 +171,14 @@ using all_string_array_tests = string_array_tests<string_array_test<"apache-buil
 	string_array_test<"twitter">>;
 
 int32_t main() {
-	benchmarksuite::pin_for_benchmark();
-	jsonifier::jsonifier_core<> parser{};
-	all_string_array_tests::impl(parser);
-	std::cout << stage_type::get_all_results().to_csv() << std::endl;
-	return 0;
+	try {
+		benchmarksuite::pin_for_benchmark();
+		jsonifier::jsonifier_core<> parser{};
+		all_string_array_tests::impl(parser);
+		std::cout << stage_type::get_all_results().to_csv() << std::endl;
+		return 0;
+	} catch (const std::exception& error) {
+		std::cerr << "benchmarksuite-string-arrays failed: " << error.what() << std::endl;
+		return 2;
+	}
 }

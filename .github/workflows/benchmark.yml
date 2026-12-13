@@ -154,3 +154,6 @@ jobs:
         run: |
           & "C:/Program Files (x86)/benchmarksuite/bin/benchmarksuite-main.exe"
           & "C:/Program Files (x86)/benchmarksuite/bin/benchmarksuite-string-arrays.exe"
+          $code = $LASTEXITCODE
+          Write-Host ("benchmarksuite-string-arrays exit code: {0} (0x{0:X8})" -f $code)
+          exit $code
