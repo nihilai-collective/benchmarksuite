@@ -50,8 +50,10 @@ target_compile_definitions(int-writer-benchmark PRIVATE
   "INT_WRITER_CI_RUN=$<BOOL:${INT_WRITER_CI_RUN}>"
 )
 
+set(INT_WRITER_MARCH "native" CACHE STRING "Value passed to -march for int-writer-benchmark on x86")
+
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-  target_compile_options(int-writer-benchmark PRIVATE -march=native)
+  target_compile_options(int-writer-benchmark PRIVATE -march=${INT_WRITER_MARCH})
 endif()
 
 target_link_libraries(int-writer-benchmark PRIVATE
