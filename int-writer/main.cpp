@@ -340,6 +340,8 @@ int32_t main() {
 	pod_reused_array<std::string> uint_reused_output{};
 	pod_reused_array<std::string> int_reused_output{};
 
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-tree-3-early", reused_serialize_test_struct<rtc_serializer<3>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-early", reused_serialize_test_struct<rtc_serializer<3>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Uint64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_count);
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_count);
@@ -350,6 +352,9 @@ int32_t main() {
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-sized-tree-5", reused_serialize_test_struct<rtc_sized_serializer<5, 84>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3", reused_serialize_test_struct<rtc_sized_serializer<3, 84>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-5", reused_serialize_test_struct<rtc_sized_serializer<5, 84>, int64_t>>(int_datas, int_reused_output, int_count);
+
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "simdjson-late", reused_serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "simdjson-late", reused_serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 
 	raw_buffer_state<uint64_t> uint_raw{ uint_datas, {}, uint_count };
 	raw_buffer_state<int64_t> int_raw{ int_datas, {}, int_count };
