@@ -8,6 +8,7 @@
 #include <benchmarksuite>
 #include <int_writer>
 #include <simdjson.h>
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <iostream>
@@ -86,59 +87,90 @@ template<typename value_type> struct random_length_generator {
 	}
 };
 
-template<typename value_type> struct writer_state {
-	std::vector<value_type> values{};
-	std::vector<char> buffer{};
+inline constexpr uint64_t pod_reused_capacity{ 200 };
 
-	explicit writer_state(std::vector<value_type> values_new) : values{ std::move(values_new) }, buffer(values.size() * 24 + 64) {
+template<typename value_type> using pod_reused_array = std::array<value_type, pod_reused_capacity>;
+
+template<typename value_type> struct pod_loader {
+	static pod_reused_array<value_type> impl(const std::vector<value_type>& values) {
+		pod_reused_array<value_type> result{};
+		for (size_t x = 0; x < values.size(); ++x) {
+			result[x] = values[x];
+		}
+		return result;
 	}
 };
 
-struct rtc_u64 {
-	BNCH_SWT_HOST static uint64_t impl(writer_state<uint64_t>& state) {
-		char* out = state.buffer.data();
-		for (const uint64_t value: state.values) {
-			out = int_writer::write_u64::impl(out, value);
+template<typename value_type> struct in_place_writer {
+	value_type value;
+
+	BNCH_SWT_HOST size_t operator()(char* data, size_t) const noexcept {
+		if constexpr (std::is_signed_v<value_type>) {
+			return static_cast<size_t>(int_writer::write_i64::impl(data, value) - data);
+		} else {
+			return static_cast<size_t>(int_writer::write_u64::impl(data, value) - data);
 		}
-		benchmarksuite::do_not_optimize_away(state.buffer.data());
-		return static_cast<uint64_t>(out - state.buffer.data());
 	}
 };
 
-struct simdjson_u64 {
-	BNCH_SWT_HOST static uint64_t impl(writer_state<uint64_t>& state) {
-		char* out = state.buffer.data();
-		for (const uint64_t value: state.values) {
-			out = simdjson::internal::write_uint(out, value);
+struct rtc_serializer {
+	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+		bool fits_inline{};
+		if constexpr (std::is_signed_v<value_type>) {
+			fits_inline = value > -100000000000000ll && value < 1000000000000000ll;
+		} else {
+			fits_inline = value < 1000000000000000ull;
 		}
-		benchmarksuite::do_not_optimize_away(state.buffer.data());
-		return static_cast<uint64_t>(out - state.buffer.data());
+		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type>{ value });
 	}
 };
 
-struct rtc_i64 {
-	BNCH_SWT_HOST static uint64_t impl(writer_state<int64_t>& state) {
-		char* out = state.buffer.data();
-		for (const int64_t value: state.values) {
-			out = int_writer::write_i64::impl(out, value);
+struct simdjson_serializer {
+	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+		if (auto error = simdjson::to_json(value, json_data_out); error) {
+			std::cout << "simdjson Reflection Error: " << simdjson::error_message(error) << std::endl;
 		}
-		benchmarksuite::do_not_optimize_away(state.buffer.data());
-		return static_cast<uint64_t>(out - state.buffer.data());
 	}
 };
 
-struct simdjson_i64 {
-	BNCH_SWT_HOST static uint64_t impl(writer_state<int64_t>& state) {
-		char* out = state.buffer.data();
-		for (const int64_t value: state.values) {
-			const bool negative	   = value < 0;
-			const uint64_t magnitude = negative ? 0ull - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
-			*out				   = '-';
-			out += negative;
-			out = simdjson::internal::write_uint(out, magnitude);
+template<typename serializer_type, typename value_type> struct reused_serialize_test_struct {
+	BNCH_SWT_HOST static void before(pod_reused_array<value_type>&, pod_reused_array<std::string>& json_data_out, uint64_t) {
+		for (auto& value: json_data_out) {
+			value.clear();
 		}
-		benchmarksuite::do_not_optimize_away(state.buffer.data());
-		return static_cast<uint64_t>(out - state.buffer.data());
+	}
+
+	BNCH_SWT_HOST static uint64_t impl(pod_reused_array<value_type>& test_datas, pod_reused_array<std::string>& json_data_out, uint64_t document_count) {
+		uint64_t new_size{};
+		for (size_t x = 0; x < document_count; ++x) {
+			serializer_type::impl(test_datas[x], json_data_out[x]);
+			benchmarksuite::do_not_optimize_away(json_data_out[x]);
+			new_size += json_data_out[x].size();
+		}
+		return new_size;
+	}
+};
+
+template<typename serializer_type, typename value_type> struct serialize_test_struct {
+	BNCH_SWT_HOST static uint64_t impl(pod_reused_array<value_type>& test_datas, uint64_t document_count) {
+		pod_reused_array<std::string> json_data_out{};
+		return reused_serialize_test_struct<serializer_type, value_type>::impl(test_datas, json_data_out, document_count);
+	}
+};
+
+template<typename value_type> struct serializer_agreement {
+	static bool impl(const std::vector<value_type>& values) {
+		std::string rtc_out{};
+		std::string simdjson_out{};
+		for (const value_type value: values) {
+			rtc_serializer::impl(value, rtc_out);
+			simdjson_serializer::impl(value, simdjson_out);
+			if (rtc_out != simdjson_out) {
+				std::cerr << "Serializer mismatch: rtc-int-writer wrote " << rtc_out << ", simdjson wrote " << simdjson_out << std::endl;
+				return false;
+			}
+		}
+		return true;
 	}
 };
 
@@ -198,18 +230,34 @@ int32_t main() {
 		return 1;
 	}
 
+	if (uint_corpus.size() > pod_reused_capacity || int_corpus.size() > pod_reused_capacity) {
+		std::cerr << "Pod corpus holds more than pod_reused_capacity (" << pod_reused_capacity << ") documents." << std::endl;
+		return 1;
+	}
+	if (!serializer_agreement<uint64_t>::impl(uint_corpus) || !serializer_agreement<int64_t>::impl(int_corpus)) {
+		return 1;
+	}
+
 	using stage_type = benchmarksuite::benchmark_stage<"int-writer", config>;
 	benchmarksuite::pin_for_benchmark();
 
-	writer_state<uint64_t> uint_corpus_state{ uint_corpus };
-	writer_state<int64_t> int_corpus_state{ int_corpus };
+	const uint64_t uint_count{ uint_corpus.size() };
+	const uint64_t int_count{ int_corpus.size() };
+	pod_reused_array<uint64_t> uint_datas{ pod_loader<uint64_t>::impl(uint_corpus) };
+	pod_reused_array<int64_t> int_datas{ pod_loader<int64_t>::impl(int_corpus) };
+	pod_reused_array<std::string> uint_reused_output{};
+	pod_reused_array<std::string> int_reused_output{};
 
-	stage_type::run_benchmark<"Uint64 Corpus Write", "rtc-int-writer", rtc_u64>(uint_corpus_state);
-	stage_type::run_benchmark<"Uint64 Corpus Write", "simdjson", simdjson_u64>(uint_corpus_state);
-	stage_type::run_benchmark<"Int64 Corpus Write", "rtc-int-writer", rtc_i64>(int_corpus_state);
-	stage_type::run_benchmark<"Int64 Corpus Write", "simdjson", simdjson_i64>(int_corpus_state);
+	stage_type::run_benchmark<"Uint64 Test Write", "rtc-int-writer", serialize_test_struct<rtc_serializer, uint64_t>>(uint_datas, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-int-writer", reused_serialize_test_struct<rtc_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-int-writer", serialize_test_struct<rtc_serializer, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-int-writer", reused_serialize_test_struct<rtc_serializer, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 
-	for (const std::string_view test_name: { "Uint64 Corpus Write", "Int64 Corpus Write" }) {
+	for (const std::string_view test_name: { "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)" }) {
 		std::cout << stage_type::get_test_results(test_name).to_markdown() << std::endl;
 	}
 	std::cout << stage_type::get_all_results().to_csv() << std::endl;

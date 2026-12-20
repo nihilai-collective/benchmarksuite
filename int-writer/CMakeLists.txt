@@ -4,6 +4,25 @@
 # int-writer/CMakeLists.txt
 
 include(FetchContent)
+include(CheckCXXSourceCompiles)
+
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_REQUIRED_FLAGS "-freflection")
+check_cxx_source_compiles([=[
+#include <meta>
+#if !defined(__cpp_impl_reflection) || !defined(__cpp_lib_reflection) || !defined(__cpp_expansion_statements) || !defined(__cpp_lib_define_static)
+#error static reflection unavailable
+#endif
+int main() { return 0; }
+]=] INT_WRITER_HAS_STATIC_REFLECTION)
+unset(CMAKE_REQUIRED_FLAGS)
+
+if(NOT INT_WRITER_HAS_STATIC_REFLECTION)
+  message(FATAL_ERROR "int-writer needs C++26 static reflection (GCC with -freflection) for simdjson::to_json")
+endif()
+
+add_compile_options(-freflection)
 
 FetchContent_Declare(
   jsonifier_data
