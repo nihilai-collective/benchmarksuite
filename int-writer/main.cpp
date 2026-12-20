@@ -113,6 +113,53 @@ template<typename value_type, uint64_t tree_digits> struct in_place_writer {
 	}
 };
 
+template<uint64_t tree_digits, uint64_t requested_size> struct rtc_sized_serializer {
+	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+		json_data_out.resize_and_overwrite(requested_size, in_place_writer<value_type, tree_digits>{ value });
+	}
+};
+
+template<typename value_type> struct raw_buffer_state {
+	pod_reused_array<value_type> values{};
+	std::array<char, pod_reused_capacity * 24 + 64> buffer{};
+	uint64_t count{};
+};
+
+template<uint64_t tree_digits> struct rtc_raw_write {
+	template<typename value_type> BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
+		char* out = state.buffer.data();
+		for (size_t x = 0; x < state.count; ++x) {
+			if constexpr (std::is_signed_v<value_type>) {
+				out = int_writer::write_i64<tree_digits>::impl(out, state.values[x]);
+			} else {
+				out = int_writer::write_u64<tree_digits>::impl(out, state.values[x]);
+			}
+		}
+		benchmarksuite::do_not_optimize_away(state.buffer.data());
+		return static_cast<uint64_t>(out - state.buffer.data());
+	}
+};
+
+struct simdjson_raw_write {
+	template<typename value_type> BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
+		char* out = state.buffer.data();
+		for (size_t x = 0; x < state.count; ++x) {
+			if constexpr (std::is_signed_v<value_type>) {
+				const int64_t value		 = state.values[x];
+				const bool negative		 = value < 0;
+				const uint64_t magnitude = negative ? 0ull - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+				*out					 = '-';
+				out += negative;
+				out = simdjson::internal::write_uint(out, magnitude);
+			} else {
+				out = simdjson::internal::write_uint(out, state.values[x]);
+			}
+		}
+		benchmarksuite::do_not_optimize_away(state.buffer.data());
+		return static_cast<uint64_t>(out - state.buffer.data());
+	}
+};
+
 template<uint64_t tree_digits> struct rtc_serializer {
 	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		bool fits_inline{};
@@ -299,7 +346,24 @@ int32_t main() {
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 	cutoff_sweep<0>::benchmark<stage_type>(uint_datas, uint_reused_output, uint_count, int_datas, int_reused_output, int_count);
 
-	for (const std::string_view test_name: { "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)" }) {
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-sized-tree-3", reused_serialize_test_struct<rtc_sized_serializer<3, 84>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-sized-tree-5", reused_serialize_test_struct<rtc_sized_serializer<5, 84>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3", reused_serialize_test_struct<rtc_sized_serializer<3, 84>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-5", reused_serialize_test_struct<rtc_sized_serializer<5, 84>, int64_t>>(int_datas, int_reused_output, int_count);
+
+	raw_buffer_state<uint64_t> uint_raw{ uint_datas, {}, uint_count };
+	raw_buffer_state<int64_t> int_raw{ int_datas, {}, int_count };
+	stage_type::run_benchmark<"Uint64 Raw Write", "simdjson", simdjson_raw_write>(uint_raw);
+	stage_type::run_benchmark<"Uint64 Raw Write", "rtc-tree-0", rtc_raw_write<0>>(uint_raw);
+	stage_type::run_benchmark<"Uint64 Raw Write", "rtc-tree-3", rtc_raw_write<3>>(uint_raw);
+	stage_type::run_benchmark<"Uint64 Raw Write", "rtc-tree-5", rtc_raw_write<5>>(uint_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "simdjson", simdjson_raw_write>(int_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-0", rtc_raw_write<0>>(int_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3", rtc_raw_write<3>>(int_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-5", rtc_raw_write<5>>(int_raw);
+
+	for (const std::string_view test_name:
+		{ "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)", "Uint64 Raw Write", "Int64 Raw Write" }) {
 		std::cout << stage_type::get_test_results(test_name).to_markdown() << std::endl;
 	}
 	std::cout << stage_type::get_all_results().to_csv() << std::endl;
