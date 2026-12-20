@@ -101,19 +101,19 @@ template<typename value_type> struct pod_loader {
 	}
 };
 
-template<typename value_type> struct in_place_writer {
+template<typename value_type, uint64_t tree_digits> struct in_place_writer {
 	value_type value;
 
 	BNCH_SWT_HOST size_t operator()(char* data, size_t) const noexcept {
 		if constexpr (std::is_signed_v<value_type>) {
-			return static_cast<size_t>(int_writer::write_i64::impl(data, value) - data);
+			return static_cast<size_t>(int_writer::write_i64<tree_digits>::impl(data, value) - data);
 		} else {
-			return static_cast<size_t>(int_writer::write_u64::impl(data, value) - data);
+			return static_cast<size_t>(int_writer::write_u64<tree_digits>::impl(data, value) - data);
 		}
 	}
 };
 
-struct rtc_serializer {
+template<uint64_t tree_digits> struct rtc_serializer {
 	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		bool fits_inline{};
 		if constexpr (std::is_signed_v<value_type>) {
@@ -121,7 +121,7 @@ struct rtc_serializer {
 		} else {
 			fits_inline = value < 1000000000000000ull;
 		}
-		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type>{ value });
+		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type, tree_digits>{ value });
 	}
 };
 
@@ -158,15 +158,15 @@ template<typename serializer_type, typename value_type> struct serialize_test_st
 	}
 };
 
-template<typename value_type> struct serializer_agreement {
+template<typename value_type, uint64_t tree_digits> struct serializer_agreement {
 	static bool impl(const std::vector<value_type>& values) {
 		std::string rtc_out{};
 		std::string simdjson_out{};
 		for (const value_type value: values) {
-			rtc_serializer::impl(value, rtc_out);
+			rtc_serializer<tree_digits>::impl(value, rtc_out);
 			simdjson_serializer::impl(value, simdjson_out);
 			if (rtc_out != simdjson_out) {
-				std::cerr << "Serializer mismatch: rtc-int-writer wrote " << rtc_out << ", simdjson wrote " << simdjson_out << std::endl;
+				std::cerr << "Serializer mismatch: rtc-tree-" << tree_digits << " wrote " << rtc_out << ", simdjson wrote " << simdjson_out << std::endl;
 				return false;
 			}
 		}
@@ -174,7 +174,7 @@ template<typename value_type> struct serializer_agreement {
 	}
 };
 
-template<typename value_type> struct output_verifier {
+template<typename value_type, uint64_t tree_digits> struct output_verifier {
 	static bool impl(const std::vector<value_type>& values) {
 		char expected[32]{};
 		char actual[64]{};
@@ -182,14 +182,14 @@ template<typename value_type> struct output_verifier {
 			const char* expected_end = std::to_chars(expected, expected + sizeof(expected), value).ptr;
 			const char* actual_end{};
 			if constexpr (std::is_signed_v<value_type>) {
-				actual_end = int_writer::write_i64::impl(actual, value);
+				actual_end = int_writer::write_i64<tree_digits>::impl(actual, value);
 			} else {
-				actual_end = int_writer::write_u64::impl(actual, value);
+				actual_end = int_writer::write_u64<tree_digits>::impl(actual, value);
 			}
 			const std::string_view expected_view{ expected, static_cast<size_t>(expected_end - expected) };
 			const std::string_view actual_view{ actual, static_cast<size_t>(actual_end - actual) };
 			if (expected_view != actual_view) {
-				std::cerr << "Mismatch: expected " << expected_view << ", wrote " << actual_view << std::endl;
+				std::cerr << "rtc-tree-" << tree_digits << " mismatch: expected " << expected_view << ", wrote " << actual_view << std::endl;
 				return false;
 			}
 		}
@@ -214,6 +214,45 @@ template<typename value_type> struct edge_values {
 	}
 };
 
+inline constexpr uint64_t max_tree_digits{ 20 };
+
+template<uint64_t tree_digits> struct cutoff_sweep {
+	static bool verify(const std::vector<uint64_t>& uint_values, const std::vector<int64_t>& int_values) {
+		if (!output_verifier<uint64_t, tree_digits>::impl(uint_values) || !output_verifier<int64_t, tree_digits>::impl(int_values)) {
+			return false;
+		}
+		if constexpr (tree_digits < max_tree_digits) {
+			return cutoff_sweep<tree_digits + 1>::verify(uint_values, int_values);
+		} else {
+			return true;
+		}
+	}
+
+	static bool agree(const std::vector<uint64_t>& uint_values, const std::vector<int64_t>& int_values) {
+		if (!serializer_agreement<uint64_t, tree_digits>::impl(uint_values) || !serializer_agreement<int64_t, tree_digits>::impl(int_values)) {
+			return false;
+		}
+		if constexpr (tree_digits < max_tree_digits) {
+			return cutoff_sweep<tree_digits + 1>::agree(uint_values, int_values);
+		} else {
+			return true;
+		}
+	}
+
+	template<typename stage_type> static void benchmark(pod_reused_array<uint64_t>& uint_datas, pod_reused_array<std::string>& uint_reused_output, uint64_t uint_count,
+		pod_reused_array<int64_t>& int_datas, pod_reused_array<std::string>& int_reused_output, uint64_t int_count) {
+		static constexpr auto library_name{ benchmarksuite::string_literal{ "rtc-tree-" } + benchmarksuite::internal::to_string_literal<tree_digits>() };
+		using serializer = rtc_serializer<tree_digits>;
+		stage_type::template run_benchmark<"Uint64 Test Write", library_name, serialize_test_struct<serializer, uint64_t>>(uint_datas, uint_count);
+		stage_type::template run_benchmark<"Uint64 Test Write (Reused)", library_name, reused_serialize_test_struct<serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+		stage_type::template run_benchmark<"Int64 Test Write", library_name, serialize_test_struct<serializer, int64_t>>(int_datas, int_count);
+		stage_type::template run_benchmark<"Int64 Test Write (Reused)", library_name, reused_serialize_test_struct<serializer, int64_t>>(int_datas, int_reused_output, int_count);
+		if constexpr (tree_digits < max_tree_digits) {
+			cutoff_sweep<tree_digits + 1>::template benchmark<stage_type>(uint_datas, uint_reused_output, uint_count, int_datas, int_reused_output, int_count);
+		}
+	}
+};
+
 int32_t main() {
 	const std::vector<uint64_t> uint_corpus{ corpus_loader<uint64_t>::impl("Uint64 Test.json") };
 	const std::vector<int64_t> int_corpus{ corpus_loader<int64_t>::impl("Int64 Test.json") };
@@ -224,9 +263,15 @@ int32_t main() {
 		std::cerr << "Failed to load the int64/uint64 corpus from " << INT_WRITER_CORPUS_PATH << std::endl;
 		return 1;
 	}
-	if (!output_verifier<uint64_t>::impl(uint_corpus) || !output_verifier<int64_t>::impl(int_corpus) || !output_verifier<uint64_t>::impl(uint_random) ||
-		!output_verifier<int64_t>::impl(int_random) || !output_verifier<uint64_t>::impl(edge_values<uint64_t>::impl()) ||
-		!output_verifier<int64_t>::impl(edge_values<int64_t>::impl())) {
+	std::vector<uint64_t> uint_checks{ uint_corpus };
+	uint_checks.insert(uint_checks.end(), uint_random.begin(), uint_random.end());
+	const std::vector<uint64_t> uint_edges{ edge_values<uint64_t>::impl() };
+	uint_checks.insert(uint_checks.end(), uint_edges.begin(), uint_edges.end());
+	std::vector<int64_t> int_checks{ int_corpus };
+	int_checks.insert(int_checks.end(), int_random.begin(), int_random.end());
+	const std::vector<int64_t> int_edges{ edge_values<int64_t>::impl() };
+	int_checks.insert(int_checks.end(), int_edges.begin(), int_edges.end());
+	if (!cutoff_sweep<0>::verify(uint_checks, int_checks)) {
 		return 1;
 	}
 
@@ -234,7 +279,7 @@ int32_t main() {
 		std::cerr << "Pod corpus holds more than pod_reused_capacity (" << pod_reused_capacity << ") documents." << std::endl;
 		return 1;
 	}
-	if (!serializer_agreement<uint64_t>::impl(uint_corpus) || !serializer_agreement<int64_t>::impl(int_corpus)) {
+	if (!cutoff_sweep<0>::agree(uint_corpus, int_corpus)) {
 		return 1;
 	}
 
@@ -248,14 +293,11 @@ int32_t main() {
 	pod_reused_array<std::string> uint_reused_output{};
 	pod_reused_array<std::string> int_reused_output{};
 
-	stage_type::run_benchmark<"Uint64 Test Write", "rtc-int-writer", serialize_test_struct<rtc_serializer, uint64_t>>(uint_datas, uint_count);
 	stage_type::run_benchmark<"Uint64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_count);
-	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-int-writer", reused_serialize_test_struct<rtc_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
-	stage_type::run_benchmark<"Int64 Test Write", "rtc-int-writer", serialize_test_struct<rtc_serializer, int64_t>>(int_datas, int_count);
 	stage_type::run_benchmark<"Int64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_count);
-	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-int-writer", reused_serialize_test_struct<rtc_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_reused_output, int_count);
+	cutoff_sweep<0>::benchmark<stage_type>(uint_datas, uint_reused_output, uint_count, int_datas, int_reused_output, int_count);
 
 	for (const std::string_view test_name: { "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)" }) {
 		std::cout << stage_type::get_test_results(test_name).to_markdown() << std::endl;
