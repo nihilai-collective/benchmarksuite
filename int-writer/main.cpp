@@ -104,7 +104,7 @@ template<typename value_type> struct pod_loader {
 template<typename value_type, uint64_t tree_digits> struct in_place_writer {
 	value_type value;
 
-	BNCH_SWT_HOST size_t operator()(char* data, size_t) const noexcept {
+	BNCH_SWT_HOST size_t operator()(char* __restrict data, size_t) const noexcept {
 		if constexpr (std::is_signed_v<value_type>) {
 			return static_cast<size_t>(int_writer::write_i64<tree_digits>::impl(data, value) - data);
 		} else {
@@ -127,7 +127,7 @@ template<typename value_type> struct raw_buffer_state {
 
 template<uint64_t tree_digits> struct rtc_raw_write {
 	template<typename value_type> BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
-		char* out = state.buffer.data();
+		char* __restrict out = state.buffer.data();
 		for (size_t x = 0; x < state.count; ++x) {
 			if constexpr (std::is_signed_v<value_type>) {
 				out = int_writer::write_i64<tree_digits>::impl(out, state.values[x]);

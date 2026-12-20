@@ -61,37 +61,43 @@ namespace int_writer {
 		alignas(64) static constexpr three_digit_table three_digits{};
 	};
 
+	struct digit_data {
+		static constexpr const uint32_t* __restrict three_digits{ digit_tables::three_digits.values };
+		static constexpr const char* __restrict four_digits{ digit_tables::four_digits.values };
+		static constexpr const char* __restrict one_or_two_digits{ digit_tables::one_or_two_digits.values };
+	};
+
 	struct write_one_to_three_digits {
-		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
-			const uint32_t packed = digit_tables::three_digits.values[value];
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint32_t value) noexcept {
+			const uint32_t packed = digit_data::three_digits[value];
 			std::memcpy(out, &packed, 4);
 			return out + (packed >> 24);
 		}
 	};
 
 	struct write_four_digits {
-		BNCH_SWT_HOST static void impl(char* out, uint32_t value) noexcept {
-			std::memcpy(out, digit_tables::four_digits.values + value * 4u, 4);
+		BNCH_SWT_HOST static void impl(char* __restrict out, uint32_t value) noexcept {
+			std::memcpy(out, digit_data::four_digits + value * 4u, 4);
 		}
 	};
 
 	struct write_one_to_four_digits {
-		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint32_t value) noexcept {
 			const uint32_t zeros = static_cast<uint32_t>(value < 10u) + static_cast<uint32_t>(value < 100u) + static_cast<uint32_t>(value < 1000u);
-			std::memcpy(out, digit_tables::four_digits.values + value * 4u + zeros, 4);
+			std::memcpy(out, digit_data::four_digits + value * 4u + zeros, 4);
 			return out + 4 - zeros;
 		}
 	};
 
 	struct write_one_or_two_digits {
-		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
-			std::memcpy(out, digit_tables::one_or_two_digits.values + value * 2u, 2);
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint32_t value) noexcept {
+			std::memcpy(out, digit_data::one_or_two_digits + value * 2u, 2);
 			return out + 1 + static_cast<uint32_t>(value >= 10u);
 		}
 	};
 
 	struct write_eight_digits {
-		BNCH_SWT_HOST static void impl(char* out, uint32_t value) noexcept {
+		BNCH_SWT_HOST static void impl(char* __restrict out, uint32_t value) noexcept {
 			const uint32_t high = static_cast<uint32_t>((static_cast<uint64_t>(value) * 109951163ull) >> 40);
 			write_four_digits::impl(out, high);
 			write_four_digits::impl(out + 4, value - high * 10000u);
@@ -99,7 +105,7 @@ namespace int_writer {
 	};
 
 	struct write_below_1e8 {
-		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint32_t value) noexcept {
 			if (value < 1000u) {
 				return write_one_to_three_digits::impl(out, value);
 			}
@@ -122,7 +128,7 @@ namespace int_writer {
 	};
 
 	template<uint64_t digit_count> struct write_exact_digits {
-		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
 			if constexpr (digit_count <= 3) {
 				return write_one_to_three_digits::impl(out, static_cast<uint32_t>(value));
 			} else if constexpr (digit_count == 4) {
@@ -143,7 +149,7 @@ namespace int_writer {
 	};
 
 	template<uint64_t lowest_digits, uint64_t highest_digits> struct write_digit_tree {
-		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
 			if constexpr (highest_digits <= 3) {
 				return write_one_to_three_digits::impl(out, static_cast<uint32_t>(value));
 			} else if constexpr (lowest_digits == highest_digits) {
@@ -159,7 +165,7 @@ namespace int_writer {
 	};
 
 	struct write_u64_tables {
-		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
 			if (value < one_e8) {
 				return write_below_1e8::impl(out, static_cast<uint32_t>(value));
 			}
@@ -181,7 +187,7 @@ namespace int_writer {
 	};
 
 	template<uint64_t tree_digits> struct write_u64 {
-		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
 			if constexpr (tree_digits == 0) {
 				return write_u64_tables::impl(out, value);
 			} else if constexpr (tree_digits >= 20) {
@@ -196,7 +202,7 @@ namespace int_writer {
 	};
 
 	template<uint64_t tree_digits> struct write_i64 {
-		BNCH_SWT_HOST static char* impl(char* out, int64_t value) noexcept {
+		BNCH_SWT_HOST static char* impl(char* __restrict out, int64_t value) noexcept {
 			const uint64_t bits		= static_cast<uint64_t>(value);
 			const uint64_t negative = bits >> 63;
 			*out					= '-';
