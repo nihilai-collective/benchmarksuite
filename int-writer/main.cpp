@@ -203,19 +203,13 @@ int32_t main() {
 
 	writer_state<uint64_t> uint_corpus_state{ uint_corpus };
 	writer_state<int64_t> int_corpus_state{ int_corpus };
-	writer_state<uint64_t> uint_random_state{ uint_random };
-	writer_state<int64_t> int_random_state{ int_random };
 
 	stage_type::run_benchmark<"Uint64 Corpus Write", "rtc-int-writer", rtc_u64>(uint_corpus_state);
 	stage_type::run_benchmark<"Uint64 Corpus Write", "simdjson", simdjson_u64>(uint_corpus_state);
 	stage_type::run_benchmark<"Int64 Corpus Write", "rtc-int-writer", rtc_i64>(int_corpus_state);
 	stage_type::run_benchmark<"Int64 Corpus Write", "simdjson", simdjson_i64>(int_corpus_state);
-	stage_type::run_benchmark<"Uint64 Random Length Write", "rtc-int-writer", rtc_u64>(uint_random_state);
-	stage_type::run_benchmark<"Uint64 Random Length Write", "simdjson", simdjson_u64>(uint_random_state);
-	stage_type::run_benchmark<"Int64 Random Length Write", "rtc-int-writer", rtc_i64>(int_random_state);
-	stage_type::run_benchmark<"Int64 Random Length Write", "simdjson", simdjson_i64>(int_random_state);
 
-	for (const std::string_view test_name: { "Uint64 Corpus Write", "Int64 Corpus Write", "Uint64 Random Length Write", "Int64 Random Length Write" }) {
+	for (const std::string_view test_name: { "Uint64 Corpus Write", "Int64 Corpus Write" }) {
 		std::cout << stage_type::get_test_results(test_name).to_markdown() << std::endl;
 	}
 	std::cout << stage_type::get_all_results().to_csv() << std::endl;
