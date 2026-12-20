@@ -8,13 +8,19 @@
 #pragma once
 
 #include <benchmarksuite>
+#include <bit>
 #include <cstdint>
 #include <cstring>
+
+#if defined(__SSE4_1__)
+	#include <immintrin.h>
+#endif
 
 namespace int_writer {
 
 	static constexpr uint64_t one_e4{ 10000ull };
 	static constexpr uint64_t one_e8{ 100000000ull };
+	static constexpr uint64_t one_e16{ 10000000000000000ull };
 
 	struct four_digit_table {
 		char values[40000]{};
@@ -113,6 +119,90 @@ namespace int_writer {
 		}
 	};
 
+#if defined(__SSE4_1__)
+
+	struct powers_of_ten {
+		static constexpr uint64_t values[20]{ 1ull, 10ull, 100ull, 1000ull, 10000ull, 100000ull, 1000000ull, 10000000ull, 100000000ull, 1000000000ull, 10000000000ull,
+			100000000000ull, 1000000000000ull, 10000000000000ull, 100000000000000ull, 1000000000000000ull, 10000000000000000ull, 100000000000000000ull,
+			1000000000000000000ull, 10000000000000000000ull };
+	};
+
+	struct digit_count {
+		BNCH_SWT_HOST static uint32_t impl(uint64_t value) noexcept {
+			const uint64_t guess = (static_cast<uint64_t>(std::bit_width(value)) * 1233ull) >> 12;
+			return static_cast<uint32_t>(guess + 1ull - static_cast<uint64_t>(value < powers_of_ten::values[guess]));
+		}
+	};
+
+	struct simd_sixteen_digits {
+		BNCH_SWT_HOST static __m128i impl(uint64_t value) noexcept {
+			const uint64_t high			= value / one_e8;
+			const __m128i chunks		= _mm_set_epi64x(static_cast<int64_t>(value - high * one_e8), static_cast<int64_t>(high));
+			const __m128i quarters		= _mm_srli_epi64(_mm_mul_epu32(chunks, _mm_set1_epi64x(109951163)), 40);
+			const __m128i quarter_rests = _mm_sub_epi32(chunks, _mm_mul_epu32(quarters, _mm_set1_epi64x(10000)));
+			const __m128i fours			= _mm_or_si128(quarters, _mm_slli_epi64(quarter_rests, 32));
+			const __m128i hundreds		= _mm_srli_epi16(_mm_mulhi_epu16(fours, _mm_set1_epi32(5243)), 3);
+			const __m128i pairs			= _mm_or_si128(hundreds, _mm_slli_epi32(_mm_sub_epi16(fours, _mm_mullo_epi16(hundreds, _mm_set1_epi32(100))), 16));
+			const __m128i tens			= _mm_srli_epi16(_mm_mullo_epi16(pairs, _mm_set1_epi16(103)), 10);
+			const __m128i digits		= _mm_or_si128(tens, _mm_slli_epi16(_mm_sub_epi16(pairs, _mm_mullo_epi16(tens, _mm_set1_epi16(10))), 8));
+			return _mm_or_si128(digits, _mm_set1_epi8('0'));
+		}
+	};
+
+	#if !(defined(__AVX512BW__) && defined(__AVX512VL__))
+
+	struct leading_zero_shuffle_table {
+		alignas(16) uint8_t values[16][16]{};
+
+		constexpr leading_zero_shuffle_table() noexcept {
+			for (uint32_t x = 0; x < 16; ++x) {
+				for (uint32_t y = 0; y < 16; ++y) {
+					values[x][y] = static_cast<uint8_t>(x + y < 16u ? x + y : 0x80u);
+				}
+			}
+		}
+	};
+
+	struct leading_zero_shuffles {
+		alignas(16) static constexpr leading_zero_shuffle_table table{};
+	};
+
+	#endif
+
+	struct write_nine_to_sixteen_digits {
+		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+			const __m128i digits = simd_sixteen_digits::impl(value);
+	#if defined(__AVX512BW__) && defined(__AVX512VL__)
+			const uint32_t leading = 16u - digit_count::impl(value);
+			_mm_mask_storeu_epi8(out - leading, static_cast<__mmask16>(0xFFFFu << leading), digits);
+	#else
+			const uint32_t leading = 16u - digit_count::impl(value);
+			const __m128i shuffle  = _mm_load_si128(reinterpret_cast<const __m128i*>(leading_zero_shuffles::table.values[leading]));
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(out), _mm_shuffle_epi8(digits, shuffle));
+	#endif
+			return out + 16 - leading;
+		}
+	};
+
+	struct write_u64 {
+		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+			if (value < one_e8) {
+				return write_below_1e8::impl(out, static_cast<uint32_t>(value));
+			}
+			if (value < one_e16) {
+				return write_nine_to_sixteen_digits::impl(out, value);
+			}
+			const uint64_t high = value / one_e8;
+			const uint64_t top	= high / one_e8;
+			out					= write_one_to_four_digits::impl(out, static_cast<uint32_t>(top));
+			write_eight_digits::impl(out, static_cast<uint32_t>(high - top * one_e8));
+			write_eight_digits::impl(out + 8, static_cast<uint32_t>(value - high * one_e8));
+			return out + 16;
+		}
+	};
+
+#else
+
 	struct write_u64 {
 		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
 			if (value < one_e8) {
@@ -134,6 +224,8 @@ namespace int_writer {
 			return out + 8;
 		}
 	};
+
+#endif
 
 	struct write_i64 {
 		BNCH_SWT_HOST static char* impl(char* out, int64_t value) noexcept {

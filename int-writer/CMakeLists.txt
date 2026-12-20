@@ -31,6 +31,10 @@ target_compile_definitions(int-writer-benchmark PRIVATE
   "INT_WRITER_CI_RUN=$<BOOL:${INT_WRITER_CI_RUN}>"
 )
 
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  target_compile_options(int-writer-benchmark PRIVATE -march=native)
+endif()
+
 target_link_libraries(int-writer-benchmark PRIVATE
   benchmarksuite::benchmarksuite
   simdjson
