@@ -17,6 +17,30 @@
 #include <string>
 #include <vector>
 
+#if INT_WRITER_CI_RUN
+inline constexpr double convergence_threshold{ 5.0 };
+inline constexpr double rse_threshold{ 10.0 };
+#else
+inline constexpr double convergence_threshold{ 2.5 };
+inline constexpr double rse_threshold{ 5.0 };
+#endif
+
+#if defined(NDEBUG)
+inline constexpr uint64_t measured_iteration_count{ 100 };
+inline constexpr uint64_t max_iteration_count{ 100000 };
+#else
+inline constexpr uint64_t measured_iteration_count{ 20 };
+inline constexpr uint64_t max_iteration_count{ 100 };
+#endif
+
+inline constexpr benchmarksuite::stage_config_data config{ .measured_iteration_count = measured_iteration_count,
+	.max_iteration_count															 = max_iteration_count,
+	.convergence_threshold															 = convergence_threshold,
+	.max_time_in_s																	 = 5,
+	.rse_threshold																	 = rse_threshold,
+	.clear_cpu_caches_before_iterations												 = true,
+	.include_non_converged_results													 = true };
+
 template<typename value_type> struct corpus_loader {
 	static std::vector<value_type> impl(const std::string& file_name) {
 		std::ifstream file{ std::string{ INT_WRITER_CORPUS_PATH } + file_name, std::ios::binary };
@@ -174,7 +198,7 @@ int32_t main() {
 		return 1;
 	}
 
-	using stage_type = benchmarksuite::benchmark_stage<"int-writer", benchmarksuite::stage_config_data{ .max_time_in_s = 10 }>;
+	using stage_type = benchmarksuite::benchmark_stage<"int-writer", config>;
 	benchmarksuite::pin_for_benchmark();
 
 	writer_state<uint64_t> uint_corpus_state{ uint_corpus };

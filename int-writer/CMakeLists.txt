@@ -28,6 +28,7 @@ target_include_directories(int-writer-benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_D
 
 target_compile_definitions(int-writer-benchmark PRIVATE
   "INT_WRITER_CORPUS_PATH=\"${jsonifier_data_SOURCE_DIR}/corpus-files/\""
+  "INT_WRITER_CI_RUN=$<BOOL:${INT_WRITER_CI_RUN}>"
 )
 
 target_link_libraries(int-writer-benchmark PRIVATE

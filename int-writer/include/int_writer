@@ -8,62 +8,130 @@
 #pragma once
 
 #include <benchmarksuite>
-#include <bit>
 #include <cstdint>
 #include <cstring>
 
 namespace int_writer {
 
-	static constexpr uint64_t ascii_zeros{ 0x3030303030303030ull };
+	static constexpr uint64_t one_e4{ 10000ull };
 	static constexpr uint64_t one_e8{ 100000000ull };
-	static constexpr uint64_t one_e16{ 10000000000000000ull };
 
-	struct swar_eight_digits {
-		BNCH_SWT_HOST static uint64_t impl(uint64_t value) noexcept {
-			const uint64_t high	   = (value * 109951163ull) >> 40;
-			uint64_t lanes		   = high | ((value - high * 10000ull) << 32);
-			const uint64_t hundreds = ((lanes * 5243ull) >> 19) & 0x0000007F0000007Full;
-			lanes				   = hundreds | ((lanes - hundreds * 100ull) << 16);
-			const uint64_t tens	   = ((lanes * 103ull) >> 10) & 0x000F000F000F000Full;
-			return tens | ((lanes - tens * 10ull) << 8);
+	struct four_digit_table {
+		char values[40000]{};
+
+		constexpr four_digit_table() noexcept {
+			for (uint32_t x = 0; x < 10000; ++x) {
+				values[x * 4]	  = static_cast<char>('0' + x / 1000);
+				values[x * 4 + 1] = static_cast<char>('0' + x / 100 % 10);
+				values[x * 4 + 2] = static_cast<char>('0' + x / 10 % 10);
+				values[x * 4 + 3] = static_cast<char>('0' + x % 10);
+			}
 		}
 	};
 
-	struct write_full_chunk {
-		BNCH_SWT_HOST static void impl(char* out, uint64_t value) noexcept {
-			const uint64_t digits = swar_eight_digits::impl(value) | ascii_zeros;
-			std::memcpy(out, &digits, 8);
+	struct one_or_two_digit_table {
+		char values[200]{};
+
+		constexpr one_or_two_digit_table() noexcept {
+			for (uint32_t x = 0; x < 10; ++x) {
+				values[x * 2] = static_cast<char>('0' + x);
+			}
+			for (uint32_t x = 10; x < 100; ++x) {
+				values[x * 2]	  = static_cast<char>('0' + x / 10);
+				values[x * 2 + 1] = static_cast<char>('0' + x % 10);
+			}
 		}
 	};
 
-	struct write_top_chunk {
-		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
-			const uint64_t digits			 = swar_eight_digits::impl(value);
-			const uint64_t leading_zero_bits = static_cast<uint64_t>(std::countr_zero(digits | (1ull << 56))) & 0x38ull;
-			const uint64_t trimmed			 = (digits | ascii_zeros) >> leading_zero_bits;
-			std::memcpy(out, &trimmed, 8);
-			return out + 8 - (leading_zero_bits >> 3);
+	struct three_digit_table {
+		uint32_t values[1000]{};
+
+		constexpr three_digit_table() noexcept {
+			for (uint32_t x = 0; x < 1000; ++x) {
+				const uint32_t length = x > 99u ? 3u : x > 9u ? 2u : 1u;
+				const uint32_t digits = ('0' + x / 100) | (('0' + x / 10 % 10) << 8) | (('0' + x % 10) << 16);
+				values[x]			  = (digits >> (8u * (3u - length))) | (length << 24);
+			}
+		}
+	};
+
+	struct digit_tables {
+		static constexpr four_digit_table four_digits{};
+		static constexpr one_or_two_digit_table one_or_two_digits{};
+		alignas(64) static constexpr three_digit_table three_digits{};
+	};
+
+	struct write_one_to_three_digits {
+		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
+			const uint32_t packed = digit_tables::three_digits.values[value];
+			std::memcpy(out, &packed, 4);
+			return out + (packed >> 24);
+		}
+	};
+
+	struct write_four_digits {
+		BNCH_SWT_HOST static void impl(char* out, uint32_t value) noexcept {
+			std::memcpy(out, digit_tables::four_digits.values + value * 4u, 4);
+		}
+	};
+
+	struct write_one_to_four_digits {
+		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
+			const uint32_t zeros = static_cast<uint32_t>(value < 10u) + static_cast<uint32_t>(value < 100u) + static_cast<uint32_t>(value < 1000u);
+			std::memcpy(out, digit_tables::four_digits.values + value * 4u + zeros, 4);
+			return out + 4 - zeros;
+		}
+	};
+
+	struct write_one_or_two_digits {
+		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
+			std::memcpy(out, digit_tables::one_or_two_digits.values + value * 2u, 2);
+			return out + 1 + static_cast<uint32_t>(value >= 10u);
+		}
+	};
+
+	struct write_eight_digits {
+		BNCH_SWT_HOST static void impl(char* out, uint32_t value) noexcept {
+			const uint32_t high = static_cast<uint32_t>((static_cast<uint64_t>(value) * 109951163ull) >> 40);
+			write_four_digits::impl(out, high);
+			write_four_digits::impl(out + 4, value - high * 10000u);
+		}
+	};
+
+	struct write_below_1e8 {
+		BNCH_SWT_HOST static char* impl(char* out, uint32_t value) noexcept {
+			if (value < 1000u) {
+				return write_one_to_three_digits::impl(out, value);
+			}
+			if (value < one_e4) {
+				return write_one_to_four_digits::impl(out, value);
+			}
+			const uint32_t high = static_cast<uint32_t>((static_cast<uint64_t>(value) * 109951163ull) >> 40);
+			out					= write_one_to_four_digits::impl(out, high);
+			write_four_digits::impl(out, value - high * 10000u);
+			return out + 4;
 		}
 	};
 
 	struct write_u64 {
 		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
 			if (value < one_e8) {
-				return write_top_chunk::impl(out, value);
+				return write_below_1e8::impl(out, static_cast<uint32_t>(value));
 			}
-			if (value < one_e16) {
-				const uint64_t high = value / one_e8;
-				out					= write_top_chunk::impl(out, high);
-				write_full_chunk::impl(out, value - high * one_e8);
-				return out + 8;
+			const uint64_t high = value / one_e8;
+			const uint32_t low	= static_cast<uint32_t>(value - high * one_e8);
+			if (high < 100ull) {
+				out = write_one_or_two_digits::impl(out, static_cast<uint32_t>(high));
+			} else if (high < one_e8) {
+				out = write_below_1e8::impl(out, static_cast<uint32_t>(high));
+			} else {
+				const uint64_t top = high / one_e8;
+				out				   = write_one_to_four_digits::impl(out, static_cast<uint32_t>(top));
+				write_eight_digits::impl(out, static_cast<uint32_t>(high - top * one_e8));
+				out += 8;
 			}
-			const uint64_t top	= value / one_e16;
-			const uint64_t rest = value - top * one_e16;
-			const uint64_t mid	= rest / one_e8;
-			out					= write_top_chunk::impl(out, top);
-			write_full_chunk::impl(out, mid);
-			write_full_chunk::impl(out + 8, rest - mid * one_e8);
-			return out + 16;
+			write_eight_digits::impl(out, low);
+			return out + 8;
 		}
 	};
 

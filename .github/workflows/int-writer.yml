@@ -52,7 +52,7 @@ jobs:
           echo "CXX_BIN=g++-$GCC_VERSION" >> $GITHUB_ENV
 
       - name: Configure CMake
-        run: cmake -S . -B ./Build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ env.CXX_BIN }} -DBNCH_SWT_INT_WRITER=TRUE
+        run: cmake -S . -B ./Build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ env.CXX_BIN }} -DBNCH_SWT_INT_WRITER=TRUE -DINT_WRITER_CI_RUN=TRUE
 
       - name: Build
         run: cmake --build ./Build --config=Release --target int-writer-benchmark -v
