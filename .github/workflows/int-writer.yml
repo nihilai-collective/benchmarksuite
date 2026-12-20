@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Nihilai Collective Corp
+# https://github.com/nihilai-collective/benchmarksuite
+# .github/workflows/int-writer.yml
+
+name: Int Writer Benchmark
+on:
+  push:
+    branches: [ "uint-int-writer" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: "Ubuntu GNU"
+          - os: macos-latest
+            name: "macOS GNU"
+
+    runs-on: ${{ matrix.os }}
+    name: Int Writer on ${{ matrix.name }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup GNU (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          if { curl -fsSL --retry 5 --retry-all-errors --max-time 60 "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x2C277A0A352154E5" && curl -fsSL --retry 5 --retry-all-errors --max-time 60 "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x60C317803A41BA51845E371A1E9377A2BA9EF27F"; } | sudo gpg --dearmor -o /usr/share/keyrings/ubuntu-toolchain-r.gpg; then
+            echo "deb [signed-by=/usr/share/keyrings/ubuntu-toolchain-r.gpg] https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu $CODENAME main" | sudo tee /etc/apt/sources.list.d/ubuntu-toolchain-r.list
+          else
+            echo "::warning::toolchain PPA key unreachable, using stock apt GCC"
+          fi
+          if ! sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=60; then
+            echo "::warning::toolchain PPA rejected by apt, using stock apt GCC"
+            sudo rm -f /etc/apt/sources.list.d/ubuntu-toolchain-r.list
+            sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=60
+          fi
+          DEV_VERSION=$(apt-cache search '^g\+\+-[0-9]+$' | awk '{print $1}' | sort -V | tail -n 1 | sed 's/g++-//')
+          sudo apt-get install -y gcc-$DEV_VERSION g++-$DEV_VERSION
+          echo "CXX_BIN=/usr/bin/g++-$DEV_VERSION" >> $GITHUB_ENV
+
+      - name: Setup GNU (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          brew install gcc
+          GCC_VERSION=$(brew list --versions gcc | awk '{print $2}' | cut -d. -f1)
+          echo "CXX_BIN=g++-$GCC_VERSION" >> $GITHUB_ENV
+
+      - name: Configure CMake
+        run: cmake -S . -B ./Build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ env.CXX_BIN }} -DBNCH_SWT_INT_WRITER=TRUE
+
+      - name: Build
+        run: cmake --build ./Build --config=Release --target int-writer-benchmark -v
+
+      - name: Run
+        run: sudo ./Build/int-writer/int-writer-benchmark

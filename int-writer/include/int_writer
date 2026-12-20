@@ -1,0 +1,79 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Nihilai Collective Corp
+ * https://github.com/nihilai-collective/benchmarksuite
+ * int-writer/include/int_writer
+ */
+
+#pragma once
+
+#include <benchmarksuite>
+#include <bit>
+#include <cstdint>
+#include <cstring>
+
+namespace int_writer {
+
+	static constexpr uint64_t ascii_zeros{ 0x3030303030303030ull };
+	static constexpr uint64_t one_e8{ 100000000ull };
+	static constexpr uint64_t one_e16{ 10000000000000000ull };
+
+	struct swar_eight_digits {
+		BNCH_SWT_HOST static uint64_t impl(uint64_t value) noexcept {
+			const uint64_t high	   = (value * 109951163ull) >> 40;
+			uint64_t lanes		   = high | ((value - high * 10000ull) << 32);
+			const uint64_t hundreds = ((lanes * 5243ull) >> 19) & 0x0000007F0000007Full;
+			lanes				   = hundreds | ((lanes - hundreds * 100ull) << 16);
+			const uint64_t tens	   = ((lanes * 103ull) >> 10) & 0x000F000F000F000Full;
+			return tens | ((lanes - tens * 10ull) << 8);
+		}
+	};
+
+	struct write_full_chunk {
+		BNCH_SWT_HOST static void impl(char* out, uint64_t value) noexcept {
+			const uint64_t digits = swar_eight_digits::impl(value) | ascii_zeros;
+			std::memcpy(out, &digits, 8);
+		}
+	};
+
+	struct write_top_chunk {
+		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+			const uint64_t digits			 = swar_eight_digits::impl(value);
+			const uint64_t leading_zero_bits = static_cast<uint64_t>(std::countr_zero(digits | (1ull << 56))) & 0x38ull;
+			const uint64_t trimmed			 = (digits | ascii_zeros) >> leading_zero_bits;
+			std::memcpy(out, &trimmed, 8);
+			return out + 8 - (leading_zero_bits >> 3);
+		}
+	};
+
+	struct write_u64 {
+		BNCH_SWT_HOST static char* impl(char* out, uint64_t value) noexcept {
+			if (value < one_e8) {
+				return write_top_chunk::impl(out, value);
+			}
+			if (value < one_e16) {
+				const uint64_t high = value / one_e8;
+				out					= write_top_chunk::impl(out, high);
+				write_full_chunk::impl(out, value - high * one_e8);
+				return out + 8;
+			}
+			const uint64_t top	= value / one_e16;
+			const uint64_t rest = value - top * one_e16;
+			const uint64_t mid	= rest / one_e8;
+			out					= write_top_chunk::impl(out, top);
+			write_full_chunk::impl(out, mid);
+			write_full_chunk::impl(out + 8, rest - mid * one_e8);
+			return out + 16;
+		}
+	};
+
+	struct write_i64 {
+		BNCH_SWT_HOST static char* impl(char* out, int64_t value) noexcept {
+			const uint64_t bits		= static_cast<uint64_t>(value);
+			const uint64_t negative = bits >> 63;
+			*out					= '-';
+			return write_u64::impl(out + negative, (bits ^ (0ull - negative)) + negative);
+		}
+	};
+
+}
