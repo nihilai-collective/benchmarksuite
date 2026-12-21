@@ -7,6 +7,7 @@
 
 #include <benchmarksuite>
 #include <int_writer>
+#include <jsonifier>
 #include <simdjson.h>
 #include <array>
 #include <charconv>
@@ -197,6 +198,30 @@ struct simdjson_serializer {
 	}
 };
 
+struct jsonifier_serializer {
+	inline static jsonifier::jsonifier_core<> parser{};
+
+	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+		parser.serializeJson<jsonifier::serialize_options{ .prettify = false }>(value, json_data_out);
+	}
+};
+
+template<typename value_type> struct jsonifier_agreement {
+	static bool impl(const std::vector<value_type>& values) {
+		std::string jsonifier_out{};
+		std::string simdjson_out{};
+		for (const value_type value: values) {
+			jsonifier_serializer::impl(value, jsonifier_out);
+			simdjson_serializer::impl(value, simdjson_out);
+			if (jsonifier_out != simdjson_out) {
+				std::cerr << "Serializer mismatch: jsonifier wrote " << jsonifier_out << ", simdjson wrote " << simdjson_out << std::endl;
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
 template<typename serializer_type, typename value_type> struct reused_serialize_test_struct {
 	BNCH_SWT_HOST static void before(pod_reused_array<value_type>&, pod_reused_array<std::string>& json_data_out, uint64_t) {
 		for (auto& value: json_data_out) {
@@ -350,6 +375,9 @@ int32_t main() {
 	if (!cutoff_sweep<0>::agree(uint_corpus, int_corpus)) {
 		return 1;
 	}
+	if (!jsonifier_agreement<uint64_t>::impl(uint_checks) || !jsonifier_agreement<int64_t>::impl(int_checks)) {
+		return 1;
+	}
 
 	using stage_type = benchmarksuite::benchmark_stage<"int-writer", config>;
 	benchmarksuite::pin_for_benchmark();
@@ -364,9 +392,13 @@ int32_t main() {
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-tree-3-early", reused_serialize_test_struct<rtc_serializer<3>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-early", reused_serialize_test_struct<rtc_serializer<3>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Uint64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write", "jsonifier", serialize_test_struct<jsonifier_serializer, uint64_t>>(uint_datas, uint_count);
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "jsonifier", reused_serialize_test_struct<jsonifier_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write", "simdjson", serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write", "jsonifier", serialize_test_struct<jsonifier_serializer, int64_t>>(int_datas, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "simdjson", reused_serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "jsonifier", reused_serialize_test_struct<jsonifier_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 	cutoff_sweep<0>::benchmark<stage_type>(uint_datas, uint_reused_output, uint_count, int_datas, int_reused_output, int_count);
 
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-sized-tree-3", reused_serialize_test_struct<rtc_sized_serializer<3, 84>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
