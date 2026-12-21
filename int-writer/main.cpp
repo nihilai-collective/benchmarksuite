@@ -115,7 +115,7 @@ template<typename value_type, uint64_t tree_digits, int_writer::sign_modes sign_
 };
 
 template<uint64_t tree_digits, uint64_t requested_size, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct rtc_sized_serializer {
-	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+	template<typename value_type> [[gnu::flatten]] BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		json_data_out.resize_and_overwrite(requested_size, in_place_writer<value_type, tree_digits, sign_mode>{ value });
 	}
 };
@@ -179,7 +179,7 @@ struct simdjson_raw_write {
 };
 
 template<uint64_t tree_digits, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct rtc_serializer {
-	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+	template<typename value_type> [[gnu::flatten]] BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		bool fits_inline{};
 		if constexpr (std::is_signed_v<value_type>) {
 			fits_inline = value > -100000000000000ll && value < 1000000000000000ll;
@@ -492,6 +492,67 @@ template<uint64_t tree_digits> struct cutoff_sweep {
 	}
 };
 
+template<uint64_t tree_digits> struct rtc_digits {
+	BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
+		return int_writer::write_u64<tree_digits>::impl(out, value);
+	}
+};
+
+struct jsonifier_digits {
+	BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
+		return reinterpret_cast<char*>(jsonifier::internal::to_chars<uint64_t>::impl(reinterpret_cast<uint8_t*>(out), value));
+	}
+};
+
+struct simdjson_digits {
+	BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
+		return simdjson::internal::write_uint(out, value);
+	}
+};
+
+template<typename value_type, typename digits_type> struct inline_glue_writer {
+	value_type value;
+
+	BNCH_SWT_HOST size_t operator()(char* __restrict data, size_t) const noexcept {
+		uint64_t magnitude{ static_cast<uint64_t>(value) };
+		uint64_t negative{};
+		if constexpr (std::is_signed_v<value_type>) {
+			negative  = value < 0;
+			magnitude = negative ? 0ull - magnitude : magnitude;
+			*data	  = '-';
+		}
+		return static_cast<size_t>(digits_type::impl(data + negative, magnitude) - data);
+	}
+};
+
+template<typename digits_type> struct inline_glue_serializer {
+	template<typename value_type> [[gnu::flatten]] BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
+		bool fits_inline{};
+		if constexpr (std::is_signed_v<value_type>) {
+			fits_inline = value > -100000000000000ll && value < 1000000000000000ll;
+		} else {
+			fits_inline = value < 1000000000000000ull;
+		}
+		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, inline_glue_writer<value_type, digits_type>{ value });
+	}
+};
+
+template<typename value_type, typename digits_type> struct inline_glue_verifier {
+	static bool impl(const std::vector<value_type>& values) {
+		char expected[32]{};
+		std::string actual{};
+		for (const value_type value: values) {
+			const char* expected_end = std::to_chars(expected, expected + sizeof(expected), value).ptr;
+			inline_glue_serializer<digits_type>::impl(value, actual);
+			if (std::string_view{ expected, static_cast<size_t>(expected_end - expected) } != actual) {
+				std::cerr << "inline glue mismatch: expected " << std::string_view{ expected, static_cast<size_t>(expected_end - expected) } << ", wrote " << actual << std::endl;
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
 inline constexpr bool focus_reused{ true };
 
 template<typename stage_type, benchmarksuite::string_literal test_name, benchmarksuite::string_literal library_name, typename serializer_type, typename value_type>
@@ -530,7 +591,11 @@ int32_t main() {
 	if (!cutoff_sweep<0>::verify(uint_checks, int_checks)) {
 		return 1;
 	}
-	if (!counted_verifier<uint64_t, int_writer::write_counted<int_writer::counted_modes::exact>>::impl(uint_checks) || !counted_verifier<uint64_t, int_writer::write_counted<int_writer::counted_modes::window>>::impl(uint_checks) ||
+	if (!inline_glue_verifier<uint64_t, rtc_digits<3>>::impl(uint_checks) || !inline_glue_verifier<int64_t, rtc_digits<3>>::impl(int_checks) ||
+		!inline_glue_verifier<uint64_t, rtc_digits<0>>::impl(uint_checks) || !inline_glue_verifier<int64_t, rtc_digits<0>>::impl(int_checks) ||
+		!inline_glue_verifier<uint64_t, jsonifier_digits>::impl(uint_checks) || !inline_glue_verifier<int64_t, jsonifier_digits>::impl(int_checks) ||
+		!inline_glue_verifier<uint64_t, simdjson_digits>::impl(uint_checks) || !inline_glue_verifier<int64_t, simdjson_digits>::impl(int_checks) ||
+		!counted_verifier<uint64_t, int_writer::write_counted<int_writer::counted_modes::exact>>::impl(uint_checks) || !counted_verifier<uint64_t, int_writer::write_counted<int_writer::counted_modes::window>>::impl(uint_checks) ||
 		!counted_verifier<int64_t, int_writer::write_counted<int_writer::counted_modes::exact>>::impl(int_checks) || !counted_verifier<uint64_t, tree_counted_writer<3>>::impl(uint_checks) || !counted_verifier<int64_t, tree_counted_writer<3>>::impl(int_checks) ||
 		!counted_verifier<uint64_t, tree_counted_writer<0>>::impl(uint_checks) || !counted_verifier<int64_t, tree_counted_writer<0>>::impl(int_checks) ||
 		!counted_verifier<uint64_t, jsonifier_tree_counted_writer>::impl(uint_checks) || !counted_verifier<int64_t, jsonifier_tree_counted_writer>::impl(int_checks) || !counted_verifier<uint64_t, jsonifier_counted_exact>::impl(uint_checks) || !counted_verifier<int64_t, jsonifier_counted_exact>::impl(int_checks) || !counted_verifier<int64_t, int_writer::write_counted<int_writer::counted_modes::window>>::impl(int_checks)) {
@@ -562,12 +627,11 @@ int32_t main() {
 		using sign_modes = int_writer::sign_modes;
 		fresh_reused_pair<stage_type, "simdjson", simdjson_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
 		fresh_reused_pair<stage_type, "jsonifier", jsonifier_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
-		fresh_reused_pair<stage_type, "rtc-inline", rtc_serializer<3, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
-		fresh_reused_pair<stage_type, "rtc-counted", counted_serializer<tree_counted_writer<3>>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "glue-rtc-tree-3", inline_glue_serializer<rtc_digits<3>>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "glue-rtc-tree-0", inline_glue_serializer<rtc_digits<0>>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "glue-jsonifier-digits", inline_glue_serializer<jsonifier_digits>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "glue-simdjson-digits", inline_glue_serializer<simdjson_digits>>::impl(uint_datas, uint_count, int_datas, int_count);
 		fresh_reused_pair<stage_type, "rtc-heap-20", rtc_sized_serializer<3, 20, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
-		fresh_reused_pair<stage_type, "rtc-heap-32", rtc_sized_serializer<3, 32, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
-		fresh_reused_pair<stage_type, "rtc-heap-48", rtc_sized_serializer<3, 48, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
-		fresh_reused_pair<stage_type, "rtc-heap-84", rtc_sized_serializer<3, 84, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
 		fresh_reused_pair<stage_type, "simdjson-late", simdjson_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
 		fresh_reused_pair<stage_type, "jsonifier-late", jsonifier_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
 		for (const std::string_view test_name: { "Uint64 Test Write (Reused)", "Int64 Test Write (Reused)" }) {
