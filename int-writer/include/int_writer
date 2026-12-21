@@ -9,7 +9,6 @@
 
 #include <benchmarksuite>
 #include <cstdint>
-#include <bit>
 #include <cstring>
 
 namespace int_writer {
@@ -56,32 +55,16 @@ namespace int_writer {
 		}
 	};
 
-	struct signed_three_digit_table {
-		uint64_t values[1999]{};
-
-		constexpr signed_three_digit_table() noexcept {
-			for (int32_t x = -999; x <= 999; ++x) {
-				const uint32_t magnitude = static_cast<uint32_t>(x < 0 ? -x : x);
-				const uint64_t length	 = magnitude > 99u ? 3u : magnitude > 9u ? 2u : 1u;
-				const uint64_t digits	 = ('0' + magnitude / 100) | (('0' + magnitude / 10 % 10) << 8) | (('0' + magnitude % 10) << 16);
-				const uint64_t trimmed	 = digits >> (8u * (3u - length));
-				values[x + 999]			 = x < 0 ? (static_cast<uint64_t>('-') | (trimmed << 8) | ((length + 1u) << 56)) : (trimmed | (length << 56));
-			}
-		}
-	};
-
 	struct digit_tables {
 		static constexpr four_digit_table four_digits{};
 		static constexpr one_or_two_digit_table one_or_two_digits{};
 		alignas(64) static constexpr three_digit_table three_digits{};
-		alignas(64) static constexpr signed_three_digit_table signed_three_digits{};
 	};
 
 	struct digit_data {
 		static constexpr const uint32_t* __restrict three_digits{ digit_tables::three_digits.values };
 		static constexpr const char* __restrict four_digits{ digit_tables::four_digits.values };
 		static constexpr const char* __restrict one_or_two_digits{ digit_tables::one_or_two_digits.values };
-		static constexpr const uint64_t* __restrict signed_three_digits{ digit_tables::signed_three_digits.values };
 	};
 
 	struct write_one_to_three_digits {
@@ -203,132 +186,6 @@ namespace int_writer {
 		}
 	};
 
-	struct rtc_digit_count {
-		static constexpr uint8_t digit_counts[]{ 19, 19, 19, 19, 18, 18, 18, 17, 17, 17, 16, 16, 16, 16, 15, 15, 15, 14, 14, 14, 13, 13, 13, 13, 12, 12, 12, 11, 11, 11, 10,
-			10, 10, 10, 9, 9, 9, 8, 8, 8, 7, 7, 7, 7, 6, 6, 6, 5, 5, 5, 4, 4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1 };
-		static constexpr uint64_t digit_count_thresholds[]{ 0ull, 9ull, 99ull, 999ull, 9999ull, 99999ull, 999999ull, 9999999ull, 99999999ull, 999999999ull,
-			9999999999ull, 99999999999ull, 999999999999ull, 9999999999999ull, 99999999999999ull, 999999999999999ull, 9999999999999999ull, 99999999999999999ull,
-			999999999999999999ull, 9999999999999999999ull };
-
-		BNCH_SWT_HOST static uint64_t impl(uint64_t value) noexcept {
-			const uint64_t original = digit_counts[std::countl_zero(value)];
-			return original + (value > digit_count_thresholds[original]);
-		}
-	};
-
-	struct count_digits_u64 {
-		BNCH_SWT_HOST static uint64_t impl(uint64_t value) noexcept {
-			return rtc_digit_count::impl(value);
-		}
-	};
-
-	struct write_counted_exact {
-		BNCH_SWT_HOST static void impl(char* __restrict out, uint64_t value, uint64_t count) noexcept {
-			switch (count) {
-				case 1:
-					write_exact_digits<1>::impl(out, value);
-					return;
-				case 2:
-					write_exact_digits<2>::impl(out, value);
-					return;
-				case 3:
-					write_exact_digits<3>::impl(out, value);
-					return;
-				case 4:
-					write_exact_digits<4>::impl(out, value);
-					return;
-				case 5:
-					write_exact_digits<5>::impl(out, value);
-					return;
-				case 6:
-					write_exact_digits<6>::impl(out, value);
-					return;
-				case 7:
-					write_exact_digits<7>::impl(out, value);
-					return;
-				case 8:
-					write_exact_digits<8>::impl(out, value);
-					return;
-				case 9:
-					write_exact_digits<9>::impl(out, value);
-					return;
-				case 10:
-					write_exact_digits<10>::impl(out, value);
-					return;
-				case 11:
-					write_exact_digits<11>::impl(out, value);
-					return;
-				case 12:
-					write_exact_digits<12>::impl(out, value);
-					return;
-				case 13:
-					write_exact_digits<13>::impl(out, value);
-					return;
-				case 14:
-					write_exact_digits<14>::impl(out, value);
-					return;
-				case 15:
-					write_exact_digits<15>::impl(out, value);
-					return;
-				case 16:
-					write_exact_digits<16>::impl(out, value);
-					return;
-				case 17:
-					write_exact_digits<17>::impl(out, value);
-					return;
-				case 18:
-					write_exact_digits<18>::impl(out, value);
-					return;
-				case 19:
-					write_exact_digits<19>::impl(out, value);
-					return;
-				case 20:
-					write_exact_digits<20>::impl(out, value);
-					return;
-				default:
-					return;
-			}
-		}
-	};
-
-	struct write_window_counted_below_1e8 {
-		BNCH_SWT_HOST static void impl(char* __restrict out, uint32_t value, uint64_t count) noexcept {
-			const uint32_t high = static_cast<uint32_t>((static_cast<uint64_t>(value) * 109951163ull) >> 40);
-			const uint32_t low	= value - high * 10000u;
-			uint32_t high_digits;
-			uint32_t low_digits;
-			std::memcpy(&high_digits, digit_data::four_digits + high * 4u, 4);
-			std::memcpy(&low_digits, digit_data::four_digits + low * 4u, 4);
-			const uint64_t word = (static_cast<uint64_t>(high_digits) | (static_cast<uint64_t>(low_digits) << 32)) >> ((8ull - count) * 8ull);
-			std::memcpy(out, &word, 8);
-		}
-	};
-
-	struct write_counted_window {
-		BNCH_SWT_HOST static void impl(char* __restrict out, uint64_t value, uint64_t count) noexcept {
-			if (count <= 8ull) {
-				write_window_counted_below_1e8::impl(out, static_cast<uint32_t>(value), count);
-				return;
-			}
-			write_counted_exact::impl(out, value, count);
-		}
-	};
-
-	enum class counted_modes {
-		exact,
-		window,
-	};
-
-	template<counted_modes counted_mode> struct write_counted {
-		BNCH_SWT_HOST static void impl(char* __restrict out, uint64_t value, uint64_t count) noexcept {
-			if constexpr (counted_mode == counted_modes::window) {
-				write_counted_window::impl(out, value, count);
-			} else {
-				write_counted_exact::impl(out, value, count);
-			}
-		}
-	};
-
 	template<uint64_t tree_digits> struct write_u64 {
 		BNCH_SWT_HOST static char* impl(char* __restrict out, uint64_t value) noexcept {
 			if constexpr (tree_digits == 0) {
@@ -344,52 +201,12 @@ namespace int_writer {
 		}
 	};
 
-	enum class sign_modes {
-		branchless,
-		branch,
-		signed_table,
-		select,
-		folded,
-	};
-
-	template<uint64_t tree_digits, sign_modes sign_mode = sign_modes::branchless> struct write_i64 {
+	template<uint64_t tree_digits> struct write_i64 {
 		BNCH_SWT_HOST static char* impl(char* __restrict out, int64_t value) noexcept {
-			const uint64_t bits = static_cast<uint64_t>(value);
-			if constexpr (sign_mode == sign_modes::folded) {
-				const uint64_t negative	 = bits >> 63;
-				const uint64_t magnitude = negative ? 0ull - bits : bits;
-				if (magnitude < 1000ull) {
-					const uint32_t packed = digit_data::three_digits[magnitude];
-					const uint32_t word	  = ((packed & 0xFFFFFFu) << (negative << 3u)) | static_cast<uint32_t>(negative * '-');
-					std::memcpy(out, &word, 4);
-					return out + (packed >> 24) + negative;
-				}
-				*out = '-';
-				return write_u64<tree_digits>::impl(out + negative, magnitude);
-			} else if constexpr (sign_mode == sign_modes::select) {
-				const bool negative		 = value < 0;
-				const uint64_t magnitude = negative ? 0ull - bits : bits;
-				*out					 = '-';
-				return write_u64<tree_digits>::impl(out + negative, magnitude);
-			} else if constexpr (sign_mode == sign_modes::branch) {
-				if (value < 0) {
-					*out = '-';
-					return write_u64<tree_digits>::impl(out + 1, 0ull - bits);
-				}
-				return write_u64<tree_digits>::impl(out, bits);
-			} else {
-				if constexpr (sign_mode == sign_modes::signed_table) {
-					if (bits + 999ull < 1999ull) {
-						const uint64_t packed = digit_data::signed_three_digits[bits + 999ull];
-						std::memcpy(out, &packed, 4);
-						return out + (packed >> 56);
-					}
-				}
-				const uint64_t negative = bits >> 63;
-				*out					= '-';
-				return write_u64<tree_digits>::impl(out + negative, (bits ^ (0ull - negative)) + negative);
-			}
+			const bool negative		 = value < 0;
+			const uint64_t magnitude = negative ? 0ull - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+			*out					 = '-';
+			return write_u64<tree_digits>::impl(out + negative, magnitude);
 		}
 	};
-
 }
