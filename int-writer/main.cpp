@@ -269,7 +269,8 @@ template<uint64_t tree_digits> struct cutoff_sweep {
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::branch>::impl(int_values) ||
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::signed_table>::impl(int_values) ||
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::select>::impl(int_values) ||
-			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::folded>::impl(int_values)) {
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::folded>::impl(int_values) ||
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::select_compare_length>::impl(int_values)) {
 			return false;
 		}
 		if constexpr (tree_digits < max_tree_digits) {
@@ -393,6 +394,10 @@ int32_t main() {
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3-sign-folded", reused_serialize_test_struct<rtc_sized_serializer<3, 84, sign_modes::folded>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-5-sign-folded", reused_serialize_test_struct<rtc_sized_serializer<5, 84, sign_modes::folded>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-folded", rtc_raw_write<3, sign_modes::folded>>(int_raw);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3-sign-cmplen", reused_serialize_test_struct<rtc_sized_serializer<3, 84, sign_modes::select_compare_length>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-cmplen", reused_serialize_test_struct<rtc_serializer<3, sign_modes::select_compare_length>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-cmplen", serialize_test_struct<rtc_serializer<3, sign_modes::select_compare_length>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-cmplen", rtc_raw_write<3, sign_modes::select_compare_length>>(int_raw);
 	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-folded", serialize_test_struct<rtc_serializer<3, sign_modes::folded>, int64_t>>(int_datas, int_count);
 
 	for (const std::string_view test_name:
