@@ -140,6 +140,23 @@ template<uint64_t tree_digits, int_writer::sign_modes sign_mode = int_writer::si
 	}
 };
 
+struct simdjson_digits_writer {
+	int64_t value;
+
+	BNCH_SWT_HOST size_t operator()(char* __restrict data, size_t) const noexcept {
+		const bool negative		 = value < 0;
+		const uint64_t magnitude = negative ? 0ull - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+		*data					 = '-';
+		return static_cast<size_t>(simdjson::internal::write_uint(data + negative, magnitude) - data);
+	}
+};
+
+struct rtc_glue_simdjson_digits_serializer {
+	BNCH_SWT_HOST static void impl(const int64_t value, std::string& json_data_out) {
+		json_data_out.resize_and_overwrite(84, simdjson_digits_writer{ value });
+	}
+};
+
 struct simdjson_raw_write {
 	template<typename value_type> BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
 		char* out = state.buffer.data();
@@ -269,8 +286,7 @@ template<uint64_t tree_digits> struct cutoff_sweep {
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::branch>::impl(int_values) ||
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::signed_table>::impl(int_values) ||
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::select>::impl(int_values) ||
-			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::folded>::impl(int_values) ||
-			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::select_compare_length>::impl(int_values)) {
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::folded>::impl(int_values)) {
 			return false;
 		}
 		if constexpr (tree_digits < max_tree_digits) {
@@ -394,10 +410,7 @@ int32_t main() {
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3-sign-folded", reused_serialize_test_struct<rtc_sized_serializer<3, 84, sign_modes::folded>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-5-sign-folded", reused_serialize_test_struct<rtc_sized_serializer<5, 84, sign_modes::folded>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-folded", rtc_raw_write<3, sign_modes::folded>>(int_raw);
-	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3-sign-cmplen", reused_serialize_test_struct<rtc_sized_serializer<3, 84, sign_modes::select_compare_length>, int64_t>>(int_datas, int_reused_output, int_count);
-	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-cmplen", reused_serialize_test_struct<rtc_serializer<3, sign_modes::select_compare_length>, int64_t>>(int_datas, int_reused_output, int_count);
-	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-cmplen", serialize_test_struct<rtc_serializer<3, sign_modes::select_compare_length>, int64_t>>(int_datas, int_count);
-	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-cmplen", rtc_raw_write<3, sign_modes::select_compare_length>>(int_raw);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "control-rtc-glue-simdjson-digits", reused_serialize_test_struct<rtc_glue_simdjson_digits_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-folded", serialize_test_struct<rtc_serializer<3, sign_modes::folded>, int64_t>>(int_datas, int_count);
 
 	for (const std::string_view test_name:

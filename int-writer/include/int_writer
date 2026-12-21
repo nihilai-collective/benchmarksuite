@@ -223,24 +223,12 @@ namespace int_writer {
 		signed_table,
 		select,
 		folded,
-		select_compare_length,
 	};
 
 	template<uint64_t tree_digits, sign_modes sign_mode = sign_modes::branchless> struct write_i64 {
 		BNCH_SWT_HOST static char* impl(char* __restrict out, int64_t value) noexcept {
 			const uint64_t bits = static_cast<uint64_t>(value);
-			if constexpr (sign_mode == sign_modes::select_compare_length) {
-				const bool negative		 = value < 0;
-				const uint64_t magnitude = negative ? 0ull - bits : bits;
-				*out					 = '-';
-				out += negative;
-				if (magnitude < 1000ull) {
-					const uint32_t packed = digit_data::three_digits[magnitude];
-					std::memcpy(out, &packed, 4);
-					return out + 1 + (magnitude > 9ull) + (magnitude > 99ull);
-				}
-				return write_u64<tree_digits>::impl(out, magnitude);
-			} else if constexpr (sign_mode == sign_modes::folded) {
+			if constexpr (sign_mode == sign_modes::folded) {
 				const uint64_t negative	 = bits >> 63;
 				const uint64_t magnitude = negative ? 0ull - bits : bits;
 				if (magnitude < 1000ull) {
