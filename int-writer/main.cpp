@@ -113,9 +113,9 @@ template<typename value_type, uint64_t tree_digits, int_writer::sign_modes sign_
 	}
 };
 
-template<uint64_t tree_digits, uint64_t requested_size> struct rtc_sized_serializer {
+template<uint64_t tree_digits, uint64_t requested_size, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct rtc_sized_serializer {
 	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
-		json_data_out.resize_and_overwrite(requested_size, in_place_writer<value_type, tree_digits>{ value });
+		json_data_out.resize_and_overwrite(requested_size, in_place_writer<value_type, tree_digits, sign_mode>{ value });
 	}
 };
 
@@ -380,6 +380,10 @@ int32_t main() {
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-branch", rtc_raw_write<3, sign_modes::branch>>(int_raw);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-table", rtc_raw_write<3, sign_modes::signed_table>>(int_raw);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-select", rtc_raw_write<3, sign_modes::select>>(int_raw);
+
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-sized-32-tree-3", reused_serialize_test_struct<rtc_sized_serializer<3, 32>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-tree-3-sign-select", reused_serialize_test_struct<rtc_sized_serializer<3, 84, sign_modes::select>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-sized-32-tree-3-sign-select", reused_serialize_test_struct<rtc_sized_serializer<3, 32, sign_modes::select>, int64_t>>(int_datas, int_reused_output, int_count);
 
 	for (const std::string_view test_name:
 		{ "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)", "Uint64 Raw Write", "Int64 Raw Write" }) {
