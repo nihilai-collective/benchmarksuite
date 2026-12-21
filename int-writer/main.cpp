@@ -101,12 +101,12 @@ template<typename value_type> struct pod_loader {
 	}
 };
 
-template<typename value_type, uint64_t tree_digits> struct in_place_writer {
+template<typename value_type, uint64_t tree_digits, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct in_place_writer {
 	value_type value;
 
 	BNCH_SWT_HOST size_t operator()(char* __restrict data, size_t) const noexcept {
 		if constexpr (std::is_signed_v<value_type>) {
-			return static_cast<size_t>(int_writer::write_i64<tree_digits>::impl(data, value) - data);
+			return static_cast<size_t>(int_writer::write_i64<tree_digits, sign_mode>::impl(data, value) - data);
 		} else {
 			return static_cast<size_t>(int_writer::write_u64<tree_digits>::impl(data, value) - data);
 		}
@@ -125,12 +125,12 @@ template<typename value_type> struct raw_buffer_state {
 	uint64_t count{};
 };
 
-template<uint64_t tree_digits> struct rtc_raw_write {
+template<uint64_t tree_digits, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct rtc_raw_write {
 	template<typename value_type> BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
 		char* __restrict out = state.buffer.data();
 		for (size_t x = 0; x < state.count; ++x) {
 			if constexpr (std::is_signed_v<value_type>) {
-				out = int_writer::write_i64<tree_digits>::impl(out, state.values[x]);
+				out = int_writer::write_i64<tree_digits, sign_mode>::impl(out, state.values[x]);
 			} else {
 				out = int_writer::write_u64<tree_digits>::impl(out, state.values[x]);
 			}
@@ -160,7 +160,7 @@ struct simdjson_raw_write {
 	}
 };
 
-template<uint64_t tree_digits> struct rtc_serializer {
+template<uint64_t tree_digits, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct rtc_serializer {
 	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		bool fits_inline{};
 		if constexpr (std::is_signed_v<value_type>) {
@@ -168,7 +168,7 @@ template<uint64_t tree_digits> struct rtc_serializer {
 		} else {
 			fits_inline = value < 1000000000000000ull;
 		}
-		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type, tree_digits>{ value });
+		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type, tree_digits, sign_mode>{ value });
 	}
 };
 
@@ -221,7 +221,7 @@ template<typename value_type, uint64_t tree_digits> struct serializer_agreement 
 	}
 };
 
-template<typename value_type, uint64_t tree_digits> struct output_verifier {
+template<typename value_type, uint64_t tree_digits, int_writer::sign_modes sign_mode = int_writer::sign_modes::branchless> struct output_verifier {
 	static bool impl(const std::vector<value_type>& values) {
 		char expected[32]{};
 		char actual[64]{};
@@ -229,7 +229,7 @@ template<typename value_type, uint64_t tree_digits> struct output_verifier {
 			const char* expected_end = std::to_chars(expected, expected + sizeof(expected), value).ptr;
 			const char* actual_end{};
 			if constexpr (std::is_signed_v<value_type>) {
-				actual_end = int_writer::write_i64<tree_digits>::impl(actual, value);
+				actual_end = int_writer::write_i64<tree_digits, sign_mode>::impl(actual, value);
 			} else {
 				actual_end = int_writer::write_u64<tree_digits>::impl(actual, value);
 			}
@@ -265,7 +265,9 @@ inline constexpr uint64_t max_tree_digits{ 20 };
 
 template<uint64_t tree_digits> struct cutoff_sweep {
 	static bool verify(const std::vector<uint64_t>& uint_values, const std::vector<int64_t>& int_values) {
-		if (!output_verifier<uint64_t, tree_digits>::impl(uint_values) || !output_verifier<int64_t, tree_digits>::impl(int_values)) {
+		if (!output_verifier<uint64_t, tree_digits>::impl(uint_values) || !output_verifier<int64_t, tree_digits>::impl(int_values) ||
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::branch>::impl(int_values) ||
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::signed_table>::impl(int_values)) {
 			return false;
 		}
 		if constexpr (tree_digits < max_tree_digits) {
@@ -356,6 +358,12 @@ int32_t main() {
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "simdjson-late", reused_serialize_test_struct<simdjson_serializer, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "simdjson-late", reused_serialize_test_struct<simdjson_serializer, int64_t>>(int_datas, int_reused_output, int_count);
 
+	using sign_modes = int_writer::sign_modes;
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-branch", serialize_test_struct<rtc_serializer<3, sign_modes::branch>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-table", serialize_test_struct<rtc_serializer<3, sign_modes::signed_table>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-branch", reused_serialize_test_struct<rtc_serializer<3, sign_modes::branch>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-table", reused_serialize_test_struct<rtc_serializer<3, sign_modes::signed_table>, int64_t>>(int_datas, int_reused_output, int_count);
+
 	raw_buffer_state<uint64_t> uint_raw{ uint_datas, {}, uint_count };
 	raw_buffer_state<int64_t> int_raw{ int_datas, {}, int_count };
 	stage_type::run_benchmark<"Uint64 Raw Write", "simdjson", simdjson_raw_write>(uint_raw);
@@ -366,6 +374,8 @@ int32_t main() {
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-0", rtc_raw_write<0>>(int_raw);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3", rtc_raw_write<3>>(int_raw);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-5", rtc_raw_write<5>>(int_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-branch", rtc_raw_write<3, sign_modes::branch>>(int_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-table", rtc_raw_write<3, sign_modes::signed_table>>(int_raw);
 
 	for (const std::string_view test_name:
 		{ "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)", "Uint64 Raw Write", "Int64 Raw Write" }) {

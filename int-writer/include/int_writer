@@ -55,16 +55,32 @@ namespace int_writer {
 		}
 	};
 
+	struct signed_three_digit_table {
+		uint64_t values[1999]{};
+
+		constexpr signed_three_digit_table() noexcept {
+			for (int32_t x = -999; x <= 999; ++x) {
+				const uint32_t magnitude = static_cast<uint32_t>(x < 0 ? -x : x);
+				const uint64_t length	 = magnitude > 99u ? 3u : magnitude > 9u ? 2u : 1u;
+				const uint64_t digits	 = ('0' + magnitude / 100) | (('0' + magnitude / 10 % 10) << 8) | (('0' + magnitude % 10) << 16);
+				const uint64_t trimmed	 = digits >> (8u * (3u - length));
+				values[x + 999]			 = x < 0 ? (static_cast<uint64_t>('-') | (trimmed << 8) | ((length + 1u) << 56)) : (trimmed | (length << 56));
+			}
+		}
+	};
+
 	struct digit_tables {
 		static constexpr four_digit_table four_digits{};
 		static constexpr one_or_two_digit_table one_or_two_digits{};
 		alignas(64) static constexpr three_digit_table three_digits{};
+		alignas(64) static constexpr signed_three_digit_table signed_three_digits{};
 	};
 
 	struct digit_data {
 		static constexpr const uint32_t* __restrict three_digits{ digit_tables::three_digits.values };
 		static constexpr const char* __restrict four_digits{ digit_tables::four_digits.values };
 		static constexpr const char* __restrict one_or_two_digits{ digit_tables::one_or_two_digits.values };
+		static constexpr const uint64_t* __restrict signed_three_digits{ digit_tables::signed_three_digits.values };
 	};
 
 	struct write_one_to_three_digits {
@@ -201,12 +217,33 @@ namespace int_writer {
 		}
 	};
 
-	template<uint64_t tree_digits> struct write_i64 {
+	enum class sign_modes {
+		branchless,
+		branch,
+		signed_table,
+	};
+
+	template<uint64_t tree_digits, sign_modes sign_mode = sign_modes::branchless> struct write_i64 {
 		BNCH_SWT_HOST static char* impl(char* __restrict out, int64_t value) noexcept {
-			const uint64_t bits		= static_cast<uint64_t>(value);
-			const uint64_t negative = bits >> 63;
-			*out					= '-';
-			return write_u64<tree_digits>::impl(out + negative, (bits ^ (0ull - negative)) + negative);
+			const uint64_t bits = static_cast<uint64_t>(value);
+			if constexpr (sign_mode == sign_modes::branch) {
+				if (value < 0) {
+					*out = '-';
+					return write_u64<tree_digits>::impl(out + 1, 0ull - bits);
+				}
+				return write_u64<tree_digits>::impl(out, bits);
+			} else {
+				if constexpr (sign_mode == sign_modes::signed_table) {
+					if (bits + 999ull < 1999ull) {
+						const uint64_t packed = digit_data::signed_three_digits[bits + 999ull];
+						std::memcpy(out, &packed, 4);
+						return out + (packed >> 56);
+					}
+				}
+				const uint64_t negative = bits >> 63;
+				*out					= '-';
+				return write_u64<tree_digits>::impl(out + negative, (bits ^ (0ull - negative)) + negative);
+			}
 		}
 	};
 
