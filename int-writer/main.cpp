@@ -260,6 +260,18 @@ struct jsonifier_counted_exact {
 	}
 };
 
+template<uint64_t tree_digits> struct tree_counted_writer {
+	BNCH_SWT_HOST static void impl(char* __restrict out, uint64_t value, uint64_t) noexcept {
+		int_writer::write_u64<tree_digits>::impl(out, value);
+	}
+};
+
+struct jsonifier_tree_counted_writer {
+	BNCH_SWT_HOST static void impl(char* __restrict out, uint64_t value, uint64_t) noexcept {
+		jsonifier::internal::to_chars<uint64_t>::impl(reinterpret_cast<uint8_t*>(out), value);
+	}
+};
+
 template<typename value_type, typename digits_writer> struct counted_writer {
 	uint64_t magnitude;
 	uint64_t count;
@@ -502,7 +514,9 @@ int32_t main() {
 		return 1;
 	}
 	if (!counted_verifier<uint64_t, int_writer::write_counted<int_writer::counted_modes::exact>>::impl(uint_checks) || !counted_verifier<uint64_t, int_writer::write_counted<int_writer::counted_modes::window>>::impl(uint_checks) ||
-		!counted_verifier<int64_t, int_writer::write_counted<int_writer::counted_modes::exact>>::impl(int_checks) || !counted_verifier<uint64_t, jsonifier_counted_exact>::impl(uint_checks) || !counted_verifier<int64_t, jsonifier_counted_exact>::impl(int_checks) || !counted_verifier<int64_t, int_writer::write_counted<int_writer::counted_modes::window>>::impl(int_checks)) {
+		!counted_verifier<int64_t, int_writer::write_counted<int_writer::counted_modes::exact>>::impl(int_checks) || !counted_verifier<uint64_t, tree_counted_writer<3>>::impl(uint_checks) || !counted_verifier<int64_t, tree_counted_writer<3>>::impl(int_checks) ||
+		!counted_verifier<uint64_t, tree_counted_writer<0>>::impl(uint_checks) || !counted_verifier<int64_t, tree_counted_writer<0>>::impl(int_checks) ||
+		!counted_verifier<uint64_t, jsonifier_tree_counted_writer>::impl(uint_checks) || !counted_verifier<int64_t, jsonifier_tree_counted_writer>::impl(int_checks) || !counted_verifier<uint64_t, jsonifier_counted_exact>::impl(uint_checks) || !counted_verifier<int64_t, jsonifier_counted_exact>::impl(int_checks) || !counted_verifier<int64_t, int_writer::write_counted<int_writer::counted_modes::window>>::impl(int_checks)) {
 		return 1;
 	}
 
@@ -569,6 +583,19 @@ int32_t main() {
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-counted-jsonifier", reused_serialize_test_struct<counted_serializer<jsonifier_counted_exact>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write", "rtc-counted-jsonifier", serialize_test_struct<counted_serializer<jsonifier_counted_exact>, int64_t>>(int_datas, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-counted-jsonifier", reused_serialize_test_struct<counted_serializer<jsonifier_counted_exact>, int64_t>>(int_datas, int_reused_output, int_count);
+
+	stage_type::run_benchmark<"Uint64 Test Write", "rtc-counted-tree-3", serialize_test_struct<counted_serializer<tree_counted_writer<3>>, uint64_t>>(uint_datas, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-counted-tree-3", reused_serialize_test_struct<counted_serializer<tree_counted_writer<3>>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-counted-tree-3", serialize_test_struct<counted_serializer<tree_counted_writer<3>>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-counted-tree-3", reused_serialize_test_struct<counted_serializer<tree_counted_writer<3>>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Uint64 Test Write", "rtc-counted-tree-0", serialize_test_struct<counted_serializer<tree_counted_writer<0>>, uint64_t>>(uint_datas, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-counted-tree-0", reused_serialize_test_struct<counted_serializer<tree_counted_writer<0>>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-counted-tree-0", serialize_test_struct<counted_serializer<tree_counted_writer<0>>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-counted-tree-0", reused_serialize_test_struct<counted_serializer<tree_counted_writer<0>>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Uint64 Test Write", "rtc-counted-jsonifier-tree", serialize_test_struct<counted_serializer<jsonifier_tree_counted_writer>, uint64_t>>(uint_datas, uint_count);
+	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-counted-jsonifier-tree", reused_serialize_test_struct<counted_serializer<jsonifier_tree_counted_writer>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-counted-jsonifier-tree", serialize_test_struct<counted_serializer<jsonifier_tree_counted_writer>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-counted-jsonifier-tree", reused_serialize_test_struct<counted_serializer<jsonifier_tree_counted_writer>, int64_t>>(int_datas, int_reused_output, int_count);
 
 	raw_buffer_state<uint64_t> uint_raw{ uint_datas, {}, uint_count };
 	raw_buffer_state<int64_t> int_raw{ int_datas, {}, int_count };
