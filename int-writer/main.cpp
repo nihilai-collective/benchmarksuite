@@ -267,7 +267,8 @@ template<uint64_t tree_digits> struct cutoff_sweep {
 	static bool verify(const std::vector<uint64_t>& uint_values, const std::vector<int64_t>& int_values) {
 		if (!output_verifier<uint64_t, tree_digits>::impl(uint_values) || !output_verifier<int64_t, tree_digits>::impl(int_values) ||
 			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::branch>::impl(int_values) ||
-			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::signed_table>::impl(int_values)) {
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::signed_table>::impl(int_values) ||
+			!output_verifier<int64_t, tree_digits, int_writer::sign_modes::select>::impl(int_values)) {
 			return false;
 		}
 		if constexpr (tree_digits < max_tree_digits) {
@@ -361,8 +362,10 @@ int32_t main() {
 	using sign_modes = int_writer::sign_modes;
 	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-branch", serialize_test_struct<rtc_serializer<3, sign_modes::branch>, int64_t>>(int_datas, int_count);
 	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-table", serialize_test_struct<rtc_serializer<3, sign_modes::signed_table>, int64_t>>(int_datas, int_count);
+	stage_type::run_benchmark<"Int64 Test Write", "rtc-tree-3-sign-select", serialize_test_struct<rtc_serializer<3, sign_modes::select>, int64_t>>(int_datas, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-branch", reused_serialize_test_struct<rtc_serializer<3, sign_modes::branch>, int64_t>>(int_datas, int_reused_output, int_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-table", reused_serialize_test_struct<rtc_serializer<3, sign_modes::signed_table>, int64_t>>(int_datas, int_reused_output, int_count);
+	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-sign-select", reused_serialize_test_struct<rtc_serializer<3, sign_modes::select>, int64_t>>(int_datas, int_reused_output, int_count);
 
 	raw_buffer_state<uint64_t> uint_raw{ uint_datas, {}, uint_count };
 	raw_buffer_state<int64_t> int_raw{ int_datas, {}, int_count };
@@ -376,6 +379,7 @@ int32_t main() {
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-5", rtc_raw_write<5>>(int_raw);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-branch", rtc_raw_write<3, sign_modes::branch>>(int_raw);
 	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-table", rtc_raw_write<3, sign_modes::signed_table>>(int_raw);
+	stage_type::run_benchmark<"Int64 Raw Write", "rtc-tree-3-sign-select", rtc_raw_write<3, sign_modes::select>>(int_raw);
 
 	for (const std::string_view test_name:
 		{ "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)", "Uint64 Raw Write", "Int64 Raw Write" }) {
