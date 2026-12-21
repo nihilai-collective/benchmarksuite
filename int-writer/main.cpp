@@ -492,6 +492,23 @@ template<uint64_t tree_digits> struct cutoff_sweep {
 	}
 };
 
+inline constexpr bool focus_reused{ true };
+
+template<typename stage_type, benchmarksuite::string_literal test_name, benchmarksuite::string_literal library_name, typename serializer_type, typename value_type>
+struct fresh_reused_run {
+	static void impl(pod_reused_array<value_type>& datas, uint64_t count) {
+		pod_reused_array<std::string> json_data_out{};
+		stage_type::template run_benchmark<test_name, library_name, reused_serialize_test_struct<serializer_type, value_type>>(datas, json_data_out, count);
+	}
+};
+
+template<typename stage_type, benchmarksuite::string_literal library_name, typename serializer_type> struct fresh_reused_pair {
+	static void impl(pod_reused_array<uint64_t>& uint_datas, uint64_t uint_count, pod_reused_array<int64_t>& int_datas, uint64_t int_count) {
+		fresh_reused_run<stage_type, "Uint64 Test Write (Reused)", library_name, serializer_type, uint64_t>::impl(uint_datas, uint_count);
+		fresh_reused_run<stage_type, "Int64 Test Write (Reused)", library_name, serializer_type, int64_t>::impl(int_datas, int_count);
+	}
+};
+
 int32_t main() {
 	const std::vector<uint64_t> uint_corpus{ corpus_loader<uint64_t>::impl("Uint64 Test.json") };
 	const std::vector<int64_t> int_corpus{ corpus_loader<int64_t>::impl("Int64 Test.json") };
@@ -540,6 +557,25 @@ int32_t main() {
 	pod_reused_array<int64_t> int_datas{ pod_loader<int64_t>::impl(int_corpus) };
 	pod_reused_array<std::string> uint_reused_output{};
 	pod_reused_array<std::string> int_reused_output{};
+
+	if constexpr (focus_reused) {
+		using sign_modes = int_writer::sign_modes;
+		fresh_reused_pair<stage_type, "simdjson", simdjson_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "jsonifier", jsonifier_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "rtc-inline", rtc_serializer<3, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "rtc-counted", counted_serializer<tree_counted_writer<3>>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "rtc-heap-20", rtc_sized_serializer<3, 20, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "rtc-heap-32", rtc_sized_serializer<3, 32, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "rtc-heap-48", rtc_sized_serializer<3, 48, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "rtc-heap-84", rtc_sized_serializer<3, 84, sign_modes::select>>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "simdjson-late", simdjson_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
+		fresh_reused_pair<stage_type, "jsonifier-late", jsonifier_serializer>::impl(uint_datas, uint_count, int_datas, int_count);
+		for (const std::string_view test_name: { "Uint64 Test Write (Reused)", "Int64 Test Write (Reused)" }) {
+			std::cout << stage_type::get_test_results(test_name).to_markdown() << std::endl;
+		}
+		std::cout << stage_type::get_all_results().to_csv() << std::endl;
+		return 0;
+	}
 
 	stage_type::run_benchmark<"Uint64 Test Write (Reused)", "rtc-tree-3-early", reused_serialize_test_struct<rtc_serializer<3>, uint64_t>>(uint_datas, uint_reused_output, uint_count);
 	stage_type::run_benchmark<"Int64 Test Write (Reused)", "rtc-tree-3-early", reused_serialize_test_struct<rtc_serializer<3>, int64_t>>(int_datas, int_reused_output, int_count);
