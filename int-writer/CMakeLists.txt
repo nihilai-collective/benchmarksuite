@@ -41,14 +41,6 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(simdjson)
 
-FetchContent_Declare(
-  Jsonifier
-  GIT_REPOSITORY https://github.com/nihilai-collective/jsonifier.git
-  GIT_TAG main
-  GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(Jsonifier)
-
 add_executable(int-writer-benchmark main.cpp)
 
 target_include_directories(int-writer-benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -66,7 +58,6 @@ endif()
 
 target_link_libraries(int-writer-benchmark PRIVATE
   benchmarksuite::benchmarksuite
-  Jsonifier::Jsonifier
   simdjson
 )
 

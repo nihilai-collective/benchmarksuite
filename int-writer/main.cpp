@@ -7,7 +7,6 @@
 
 #include <benchmarksuite>
 #include <int_writer>
-#include <jsonifier>
 #include <simdjson.h>
 #include <array>
 #include <charconv>
@@ -102,19 +101,19 @@ template<typename value_type> struct pod_loader {
 	}
 };
 
-template<typename value_type, uint64_t tree_digits> struct in_place_writer {
+template<typename value_type> struct in_place_writer {
 	value_type value;
 
 	BNCH_SWT_HOST size_t operator()(char* __restrict data, size_t) const noexcept {
 		if constexpr (std::is_signed_v<value_type>) {
-			return static_cast<size_t>(int_writer::write_i64<tree_digits>::impl(data, value) - data);
+			return static_cast<size_t>(int_writer::write_i64::impl(data, value) - data);
 		} else {
-			return static_cast<size_t>(int_writer::write_u64<tree_digits>::impl(data, value) - data);
+			return static_cast<size_t>(int_writer::write_u64::impl(data, value) - data);
 		}
 	}
 };
 
-template<uint64_t tree_digits> struct rtc_serializer {
+struct rtc_serializer {
 	template<typename value_type> [[gnu::flatten]] BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		bool fits_inline{};
 		if constexpr (std::is_signed_v<value_type>) {
@@ -122,7 +121,7 @@ template<uint64_t tree_digits> struct rtc_serializer {
 		} else {
 			fits_inline = value < 1000000000000000ull;
 		}
-		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type, tree_digits>{ value });
+		json_data_out.resize_and_overwrite(fits_inline ? 15 : 24, in_place_writer<value_type>{ value });
 	}
 };
 
@@ -132,14 +131,14 @@ template<typename value_type> struct raw_buffer_state {
 	uint64_t count{};
 };
 
-template<uint64_t tree_digits> struct rtc_raw_write {
+struct rtc_raw_write {
 	template<typename value_type> [[gnu::flatten]] BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
 		char* __restrict out = state.buffer.data();
 		for (size_t x = 0; x < state.count; ++x) {
 			if constexpr (std::is_signed_v<value_type>) {
-				out = int_writer::write_i64<tree_digits>::impl(out, state.values[x]);
+				out = int_writer::write_i64::impl(out, state.values[x]);
 			} else {
-				out = int_writer::write_u64<tree_digits>::impl(out, state.values[x]);
+				out = int_writer::write_u64::impl(out, state.values[x]);
 			}
 		}
 		benchmarksuite::do_not_optimize_away(state.buffer.data());
@@ -167,46 +166,11 @@ struct simdjson_raw_write {
 	}
 };
 
-struct jsonifier_raw_write {
-	template<typename value_type> BNCH_SWT_HOST static uint64_t impl(raw_buffer_state<value_type>& state) {
-		uint8_t* out = reinterpret_cast<uint8_t*>(state.buffer.data());
-		for (size_t x = 0; x < state.count; ++x) {
-			out = jsonifier::internal::to_chars<value_type>::impl(out, state.values[x]);
-		}
-		benchmarksuite::do_not_optimize_away(state.buffer.data());
-		return static_cast<uint64_t>(out - reinterpret_cast<uint8_t*>(state.buffer.data()));
-	}
-};
-
 struct simdjson_serializer {
 	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
 		if (auto error = simdjson::to_json(value, json_data_out); error) {
 			std::cout << "simdjson Reflection Error: " << simdjson::error_message(error) << std::endl;
 		}
-	}
-};
-
-struct jsonifier_serializer {
-	inline static jsonifier::jsonifier_core<> parser{};
-
-	template<typename value_type> BNCH_SWT_HOST static void impl(const value_type value, std::string& json_data_out) {
-		parser.serializeJson<jsonifier::serialize_options{ .prettify = false }>(value, json_data_out);
-	}
-};
-
-template<typename value_type> struct jsonifier_agreement {
-	static bool impl(const std::vector<value_type>& values) {
-		std::string jsonifier_out{};
-		std::string simdjson_out{};
-		for (const value_type value: values) {
-			jsonifier_serializer::impl(value, jsonifier_out);
-			simdjson_serializer::impl(value, simdjson_out);
-			if (jsonifier_out != simdjson_out) {
-				std::cerr << "Serializer mismatch: jsonifier wrote " << jsonifier_out << ", simdjson wrote " << simdjson_out << std::endl;
-				return false;
-			}
-		}
-		return true;
 	}
 };
 
@@ -235,15 +199,15 @@ template<typename serializer_type, typename value_type> struct serialize_test_st
 	}
 };
 
-template<typename value_type, uint64_t tree_digits> struct serializer_agreement {
+template<typename value_type> struct serializer_agreement {
 	static bool impl(const std::vector<value_type>& values) {
 		std::string rtc_out{};
 		std::string simdjson_out{};
 		for (const value_type value: values) {
-			rtc_serializer<tree_digits>::impl(value, rtc_out);
+			rtc_serializer::impl(value, rtc_out);
 			simdjson_serializer::impl(value, simdjson_out);
 			if (rtc_out != simdjson_out) {
-				std::cerr << "Serializer mismatch: rtc-tree-" << tree_digits << " wrote " << rtc_out << ", simdjson wrote " << simdjson_out << std::endl;
+				std::cerr << "Serializer mismatch: rtc wrote " << rtc_out << ", simdjson wrote " << simdjson_out << std::endl;
 				return false;
 			}
 		}
@@ -251,7 +215,7 @@ template<typename value_type, uint64_t tree_digits> struct serializer_agreement 
 	}
 };
 
-template<typename value_type, uint64_t tree_digits> struct output_verifier {
+template<typename value_type> struct output_verifier {
 	static bool impl(const std::vector<value_type>& values) {
 		char expected[32]{};
 		char actual[64]{};
@@ -259,31 +223,14 @@ template<typename value_type, uint64_t tree_digits> struct output_verifier {
 			const char* expected_end = std::to_chars(expected, expected + sizeof(expected), value).ptr;
 			const char* actual_end{};
 			if constexpr (std::is_signed_v<value_type>) {
-				actual_end = int_writer::write_i64<tree_digits>::impl(actual, value);
+				actual_end = int_writer::write_i64::impl(actual, value);
 			} else {
-				actual_end = int_writer::write_u64<tree_digits>::impl(actual, value);
+				actual_end = int_writer::write_u64::impl(actual, value);
 			}
 			const std::string_view expected_view{ expected, static_cast<size_t>(expected_end - expected) };
 			const std::string_view actual_view{ actual, static_cast<size_t>(actual_end - actual) };
 			if (expected_view != actual_view) {
-				std::cerr << "rtc-tree-" << tree_digits << " mismatch: expected " << expected_view << ", wrote " << actual_view << std::endl;
-				return false;
-			}
-		}
-		return true;
-	}
-};
-
-template<typename value_type> struct jsonifier_raw_agreement {
-	static bool impl(const std::vector<value_type>& values) {
-		char expected[32]{};
-		uint8_t actual[64]{};
-		for (const value_type value: values) {
-			const char* expected_end = std::to_chars(expected, expected + sizeof(expected), value).ptr;
-			const uint8_t* actual_end = jsonifier::internal::to_chars<value_type>::impl(actual, value);
-			if (std::string_view{ expected, static_cast<size_t>(expected_end - expected) } !=
-				std::string_view{ reinterpret_cast<const char*>(actual), static_cast<size_t>(actual_end - actual) }) {
-				std::cerr << "jsonifier to_chars mismatch on " << std::string_view{ expected, static_cast<size_t>(expected_end - expected) } << std::endl;
+				std::cerr << "rtc mismatch: expected " << expected_view << ", wrote " << actual_view << std::endl;
 				return false;
 			}
 		}
@@ -305,32 +252,6 @@ template<typename value_type> struct edge_values {
 			}
 		}
 		return values;
-	}
-};
-
-inline constexpr uint64_t max_tree_digits{ 20 };
-
-template<uint64_t tree_digits> struct cutoff_sweep {
-	static bool verify(const std::vector<uint64_t>& uint_values, const std::vector<int64_t>& int_values) {
-		if (!output_verifier<uint64_t, tree_digits>::impl(uint_values) || !output_verifier<int64_t, tree_digits>::impl(int_values)) {
-			return false;
-		}
-		if constexpr (tree_digits < max_tree_digits) {
-			return cutoff_sweep<tree_digits + 1>::verify(uint_values, int_values);
-		} else {
-			return true;
-		}
-	}
-
-	static bool agree(const std::vector<uint64_t>& uint_values, const std::vector<int64_t>& int_values) {
-		if (!serializer_agreement<uint64_t, tree_digits>::impl(uint_values) || !serializer_agreement<int64_t, tree_digits>::impl(int_values)) {
-			return false;
-		}
-		if constexpr (tree_digits < max_tree_digits) {
-			return cutoff_sweep<tree_digits + 1>::agree(uint_values, int_values);
-		} else {
-			return true;
-		}
 	}
 };
 
@@ -372,21 +293,14 @@ int32_t main() {
 	int_checks.insert(int_checks.end(), int_random.begin(), int_random.end());
 	const std::vector<int64_t> int_edges{ edge_values<int64_t>::impl() };
 	int_checks.insert(int_checks.end(), int_edges.begin(), int_edges.end());
-	if (!cutoff_sweep<0>::verify(uint_checks, int_checks)) {
+	if (!output_verifier<uint64_t>::impl(uint_checks) || !output_verifier<int64_t>::impl(int_checks)) {
 		return 1;
 	}
-	if (!jsonifier_raw_agreement<uint64_t>::impl(uint_checks) || !jsonifier_raw_agreement<int64_t>::impl(int_checks)) {
-		return 1;
-	}
-
 	if (uint_corpus.size() > pod_reused_capacity || int_corpus.size() > pod_reused_capacity) {
 		std::cerr << "Pod corpus holds more than pod_reused_capacity (" << pod_reused_capacity << ") documents." << std::endl;
 		return 1;
 	}
-	if (!cutoff_sweep<0>::agree(uint_corpus, int_corpus)) {
-		return 1;
-	}
-	if (!jsonifier_agreement<uint64_t>::impl(uint_checks) || !jsonifier_agreement<int64_t>::impl(int_checks)) {
+	if (!serializer_agreement<uint64_t>::impl(uint_checks) || !serializer_agreement<int64_t>::impl(int_checks)) {
 		return 1;
 	}
 
@@ -401,11 +315,8 @@ int32_t main() {
 	raw_buffer_state<int64_t> int_raw{ int_datas, {}, int_count };
 
 	contender<stage_type, "simdjson", simdjson_serializer, simdjson_raw_write>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
-	contender<stage_type, "jsonifier", jsonifier_serializer, jsonifier_raw_write>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
-	contender<stage_type, "rtc-tree-3", rtc_serializer<3>, rtc_raw_write<3>>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
-	contender<stage_type, "rtc-tree-0", rtc_serializer<0>, rtc_raw_write<0>>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
+	contender<stage_type, "rtc", rtc_serializer, rtc_raw_write>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
 	contender<stage_type, "simdjson-late", simdjson_serializer, simdjson_raw_write>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
-	contender<stage_type, "jsonifier-late", jsonifier_serializer, jsonifier_raw_write>::impl(uint_datas, uint_count, int_datas, int_count, uint_raw, int_raw);
 
 	for (const std::string_view test_name:
 		{ "Uint64 Test Write", "Uint64 Test Write (Reused)", "Int64 Test Write", "Int64 Test Write (Reused)", "Uint64 Raw Write", "Int64 Raw Write" }) {
