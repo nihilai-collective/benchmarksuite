@@ -281,7 +281,7 @@ bench::get_all_results().to_csv("./output_dir");
 
 `get_test_results("test-name")` returns the ranked results for a single test, and `get_finished_tests()` returns every test that was ranked. Each result also offers `print()`, `converged()`, `size()`, `get_test_name()` and `get_stage_name()`. Passing a directory saves the file there as `<os>-<compiler>-<stage>-<test>.md` or `.csv`, and the stage rollup as `<os>-<compiler>-<stage>.csv`.
 
-Per-test output includes throughput (MB/s), RSE %, window duration, bytes processed, sample size, variance, latency, mean drift between the last two epochs, per-byte hardware counters when available (cycles, instructions, branches, branch misses, cache references, cache misses), and Win/Tie/Loss position. Stage-level CSV rolls this up into win/tie/loss counts per library across all tests in the stage, alongside the stage config used to produce them.
+Per-test output includes throughput (MiB/s), RSE %, window duration, bytes processed, sample size, variance, latency, mean drift between the last two epochs, per-byte hardware counters when available (cycles, instructions, branches, branch misses, cache references, cache misses), and Win/Tie/Loss position. Stage-level CSV rolls this up into win/tie/loss counts per library across all tests in the stage, alongside the stage config used to produce them.
 
 ## CUDA Support
 

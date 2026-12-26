@@ -344,7 +344,7 @@ namespace benchmarksuite {
 
 			BNCH_SWT_HOST static void write_md_header(std::ostream& ss, bool include_cycles_per_byte, bool include_instructions_per_byte, bool include_branches_per_byte,
 				bool include_branch_misses_per_byte, bool include_cache_references_per_byte, bool include_cache_misses_per_byte, bool include_converged = false) noexcept {
-				ss << "| Library | Throughput (MB/s) | RSE (%) | Window Duration | File Size (Bytes) | Window Samples (k) | Variance | Latency / Run (ns) | Mean Convergence (%)";
+				ss << "| Library | Throughput (MiB/s) | RSE (%) | Window Duration | File Size (Bytes) | Window Samples (k) | Variance | Latency / Run (ns) | Mean Convergence (%)";
 				if (include_cycles_per_byte) {
 					ss << " | Cycles/Byte";
 				}
@@ -406,7 +406,7 @@ namespace benchmarksuite {
 
 			BNCH_SWT_HOST static void write_csv_header(std::ostream& ss, bool include_cycles_per_byte, bool include_instructions_per_byte, bool include_branches_per_byte,
 				bool include_branch_misses_per_byte, bool include_cache_references_per_byte, bool include_cache_misses_per_byte, bool include_converged = false) noexcept {
-				ss << "Library,Throughput (MB/s),RSE (%),Window Duration,File Size (Bytes),Window Samples (k),Variance,Latency / Run (ns),Mean Convergence (%)";
+				ss << "Library,Throughput (MiB/s),RSE (%),Window Duration,File Size (Bytes),Window Samples (k),Variance,Latency / Run (ns),Mean Convergence (%)";
 				if (include_cycles_per_byte) {
 					ss << ",Cycles/Byte";
 				}
