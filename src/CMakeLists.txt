@@ -71,9 +71,20 @@ FetchContent_Declare(
     SYSTEM
 )
 
-FetchContent_MakeAvailable(jsonifier)
+FetchContent_Declare(
+    jsonifier-data
+    GIT_REPOSITORY https://github.com/nihilai-collective/Jsonifier-Data.git
+    GIT_TAG 4545db7e7ced297a7cda0099f77e79cd06620820
+)
+
+FetchContent_MakeAvailable(jsonifier jsonifier-data)
 
 set_target_properties(benchmarksuite-main PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_SCAN_FOR_MODULES OFF)
+
+target_compile_definitions(benchmarksuite-main PRIVATE
+    CORPUS_DIR="${jsonifier-data_SOURCE_DIR}/corpus-files"
+    KEY_LOOKUP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/key-lookups"
+)
 
 target_link_libraries(benchmarksuite-main PRIVATE benchmarksuite::benchmarksuite Jsonifier::Jsonifier)
 
