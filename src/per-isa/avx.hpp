@@ -15,6 +15,16 @@ namespace per_isa {
 	using simd128 = jsonifier::internal::jsonifier_simd_int_128;
 
 	struct avx_comparison {
+		static constexpr uint64_t shortLimit{ 15 };
+
+		JSONIFIER_INLINE static bool equalShort(const uint8_t* lhs, const uint8_t* rhs, const uint64_t length) noexcept {
+			if (page_guard::crosses(lhs, rhs)) [[unlikely]] {
+				return short_comparison::coldImpl(lhs, rhs, length);
+			}
+			const uint64_t equal{ simd::opCmpEq(simd::gatherValuesU<simd128>(lhs), simd::gatherValuesU<simd128>(rhs)) };
+			return (~equal & lowBits(length)) == 0;
+		}
+
 		JSONIFIER_INLINE static simd128 difference(const uint8_t* lhs, const uint8_t* rhs) noexcept {
 			return simd::opXor(simd::gatherValuesU<simd128>(lhs), simd::gatherValuesU<simd128>(rhs));
 		}
@@ -37,6 +47,16 @@ namespace per_isa {
 	};
 
 	template<uint8_t value> struct avx_memchar {
+		static constexpr uint64_t shortLimit{ 15 };
+
+		JSONIFIER_INLINE static const uint8_t* findShort(const uint8_t* data, const uint64_t length) noexcept {
+			if (page_guard::crosses(data)) [[unlikely]] {
+				return short_memchar<value>::coldImpl(data, length);
+			}
+			const uint64_t mask{ simd::opCmpEq(simd::gatherValuesU<simd128>(data), simd::setValues<simd128, value>()) & lowBits(length) };
+			return mask != 0 ? data + std::countr_zero(mask) : nullptr;
+		}
+
 		JSONIFIER_INLINE static uint64_t matches32(const uint8_t* data, const uint64_t highOffset) noexcept {
 			const simd128 needles{ simd::setValues<simd128, value>() };
 			const uint64_t low{ simd::opCmpEq(simd::gatherValuesU<simd128>(data), needles) };
@@ -103,21 +123,68 @@ namespace per_isa {
 
 	using simd512 = jsonifier::internal::jsonifier_simd_int_512;
 
-	struct avx512_comparison : public avx2_comparison {
+	template<uint64_t limit> struct masked_register;
+
+	template<> struct masked_register<16> {
+		JSONIFIER_INLINE static simd128 load(const uint8_t* data, const uint64_t mask) noexcept {
+			return _mm_maskz_loadu_epi8(static_cast<__mmask16>(mask), data);
+		}
+
+		JSONIFIER_INLINE static uint64_t different(const simd128 lhs, const simd128 rhs) noexcept {
+			return _mm_cmpneq_epi8_mask(lhs, rhs);
+		}
+
+		JSONIFIER_INLINE static uint64_t matches(const uint64_t mask, const simd128 values, const uint8_t value) noexcept {
+			return _mm_mask_cmpeq_epi8_mask(static_cast<__mmask16>(mask), values, _mm_set1_epi8(static_cast<char>(value)));
+		}
+	};
+
+	template<> struct masked_register<32> {
+		JSONIFIER_INLINE static simd256 load(const uint8_t* data, const uint64_t mask) noexcept {
+			return _mm256_maskz_loadu_epi8(static_cast<__mmask32>(mask), data);
+		}
+
+		JSONIFIER_INLINE static uint64_t different(const simd256 lhs, const simd256 rhs) noexcept {
+			return _mm256_cmpneq_epi8_mask(lhs, rhs);
+		}
+
+		JSONIFIER_INLINE static uint64_t matches(const uint64_t mask, const simd256 values, const uint8_t value) noexcept {
+			return _mm256_mask_cmpeq_epi8_mask(static_cast<__mmask32>(mask), values, _mm256_set1_epi8(static_cast<char>(value)));
+		}
+	};
+
+	template<uint64_t limit> struct avx512_comparison : public avx2_comparison {
+		static constexpr uint64_t shortLimit{ limit };
+
+		JSONIFIER_INLINE static bool equalShort(const uint8_t* lhs, const uint8_t* rhs, const uint64_t length) noexcept {
+			using register_type = masked_register<limit>;
+			const uint64_t mask{ lowBits(length) };
+			return register_type::different(register_type::load(lhs, mask), register_type::load(rhs, mask)) == 0;
+		}
+
 		JSONIFIER_INLINE static bool equalBlock(const uint8_t* lhs, const uint8_t* rhs) noexcept {
 			return simd::opCmpNeq(simd::gatherValuesU<simd512>(lhs), simd::gatherValuesU<simd512>(rhs)) == 0;
 		}
 	};
 
-	template<uint8_t value> struct avx512_memchar : public avx2_memchar<value> {
+	template<uint8_t value, uint64_t limit> struct avx512_memchar : public avx2_memchar<value> {
+		static constexpr uint64_t shortLimit{ limit };
+
+		JSONIFIER_INLINE static const uint8_t* findShort(const uint8_t* data, const uint64_t length) noexcept {
+			using register_type = masked_register<limit>;
+			const uint64_t keep{ lowBits(length) };
+			const uint64_t mask{ register_type::matches(keep, register_type::load(data, keep), value) };
+			return mask != 0 ? data + std::countr_zero(mask) : nullptr;
+		}
+
 		JSONIFIER_INLINE static const uint8_t* findBlock(const uint8_t* data) noexcept {
 			const uint64_t mask{ simd::opCmpEq(simd::gatherValuesU<simd512>(data), simd::setValues<simd512, value>()) };
 			return mask != 0 ? data + std::countr_zero(mask) : nullptr;
 		}
 	};
 
-	using native_comparison						 = avx512_comparison;
-	template<uint8_t value> using native_memchar = avx512_memchar<value>;
+	using native_comparison						 = avx512_comparison<16>;
+	template<uint8_t value> using native_memchar = avx512_memchar<value, 16>;
 
 	#elif JSONIFIER_AVX2
 

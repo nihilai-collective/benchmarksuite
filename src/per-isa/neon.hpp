@@ -21,6 +21,20 @@ namespace per_isa {
 			return vgetq_lane_u64(vreinterpretq_u64_u8(vpmaxq_u8(values, values)), 0) == 0;
 		}
 
+		static constexpr uint64_t shortLimit{ 15 };
+
+		JSONIFIER_INLINE static uint64_t nibbles(const uint8x16_t values) noexcept {
+			return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(values), 4)), 0);
+		}
+
+		JSONIFIER_INLINE static bool equalShort(const uint8_t* lhs, const uint8_t* rhs, const uint64_t length) noexcept {
+			if (page_guard::crosses(lhs, rhs)) [[unlikely]] {
+				return short_comparison::coldImpl(lhs, rhs, length);
+			}
+			const uint64_t equal{ nibbles(vceqq_u8(vld1q_u8(lhs), vld1q_u8(rhs))) };
+			return (~equal & lowBits(length * 4)) == 0;
+		}
+
 		JSONIFIER_INLINE static bool equal32(const uint8_t* lhs, const uint8_t* rhs, const uint64_t highOffset) noexcept {
 			return allZero(vorrq_u8(difference(lhs, rhs), difference(lhs + highOffset, rhs + highOffset)));
 		}
@@ -41,16 +55,22 @@ namespace per_isa {
 			return vceqq_u8(vld1q_u8(data), vdupq_n_u8(value));
 		}
 
-		JSONIFIER_INLINE static uint64_t nibbles(const uint8x16_t values) noexcept {
-			return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(values), 4)), 0);
+		static constexpr uint64_t shortLimit{ 15 };
+
+		JSONIFIER_INLINE static const uint8_t* findShort(const uint8_t* data, const uint64_t length) noexcept {
+			if (page_guard::crosses(data)) [[unlikely]] {
+				return short_memchar<value>::coldImpl(data, length);
+			}
+			const uint64_t mask{ neon_comparison::nibbles(matches(data)) & lowBits(length * 4) };
+			return mask != 0 ? data + (std::countr_zero(mask) >> 2) : nullptr;
 		}
 
 		JSONIFIER_INLINE static const uint8_t* find32(const uint8_t* data, const uint64_t highOffset) noexcept {
-			const uint64_t low{ nibbles(matches(data)) };
+			const uint64_t low{ neon_comparison::nibbles(matches(data)) };
 			if (low != 0) {
 				return data + (std::countr_zero(low) >> 2);
 			}
-			const uint64_t high{ nibbles(matches(data + highOffset)) };
+			const uint64_t high{ neon_comparison::nibbles(matches(data + highOffset)) };
 			return high != 0 ? data + highOffset + (std::countr_zero(high) >> 2) : nullptr;
 		}
 

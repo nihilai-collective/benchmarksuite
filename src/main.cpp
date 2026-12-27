@@ -6,6 +6,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <iostream>
 #include <random>
@@ -32,6 +33,8 @@ struct current_comparison {
 
 using per_isa_comparison = per_isa::cascading_comparison<per_isa::native_comparison>;
 
+using branchy_comparison = per_isa::cascading_comparison<per_isa::branchy_comparison<per_isa::native_comparison>>;
+
 struct std_memchar {
 	JSONIFIER_INLINE static const uint8_t* impl(const uint8_t* data, const uint64_t length) noexcept {
 		return static_cast<const uint8_t*>(std::memchr(data, needle, length));
@@ -44,7 +47,17 @@ struct current_memchar {
 	}
 };
 
-using per_isa_memchar = per_isa::cascading_memchar<per_isa::native_memchar, needle>;
+using per_isa_memchar = per_isa::cascading_memchar<per_isa::native_memchar<needle>>;
+
+using branchy_memchar = per_isa::cascading_memchar<per_isa::branchy_memchar<per_isa::native_memchar<needle>, needle>>;
+
+#if JSONIFIER_AVX512
+
+using masked32_comparison = per_isa::cascading_comparison<per_isa::avx512_comparison<32>>;
+
+using masked32_memchar = per_isa::cascading_memchar<per_isa::avx512_memchar<needle, 32>>;
+
+#endif
 
 struct span_case {
 	uint64_t offset{};
@@ -168,6 +181,57 @@ struct kernel_verifier {
 		return failures;
 	}
 
+	static constexpr uint64_t page_size{ 4096 };
+	static constexpr uint64_t edge_length{ 32 };
+	static constexpr uint64_t edge_reach{ 40 };
+
+	struct page_buffer {
+		std::vector<uint8_t> storage;
+		uint8_t* edge{};
+
+		BNCH_SWT_NOINLINE explicit page_buffer(const uint8_t fill) : storage(page_size * 3, fill) {
+			edge = storage.data() + page_size * 2 - (std::bit_cast<uint64_t>(storage.data()) & (page_size - 1));
+		}
+	};
+
+	template<typename kernel_type> BNCH_SWT_NOINLINE static uint64_t comparison_edge_failures() {
+		uint64_t failures{};
+		for (uint64_t reach = 0; reach <= edge_reach; ++reach) {
+			for (uint64_t length = 0; length <= edge_length; ++length) {
+				page_buffer lhs{ 'l' };
+				page_buffer rhs{ 'r' };
+				uint8_t* const lhs_start{ lhs.edge - reach };
+				uint8_t* const rhs_start{ rhs.edge - (edge_reach - reach) };
+				std::fill_n(lhs_start, length, static_cast<uint8_t>('a'));
+				std::fill_n(rhs_start, length, static_cast<uint8_t>('a'));
+				failures += kernel_type::impl(lhs_start, rhs_start, length) ? 0u : 1u;
+				for (uint64_t x = 0; x < length; ++x) {
+					rhs_start[x] ^= 0x01u;
+					failures += kernel_type::impl(lhs_start, rhs_start, length) ? 1u : 0u;
+					rhs_start[x] ^= 0x01u;
+				}
+			}
+		}
+		return failures;
+	}
+
+	template<typename kernel_type> BNCH_SWT_NOINLINE static uint64_t memchar_edge_failures() {
+		uint64_t failures{};
+		for (uint64_t reach = 0; reach <= edge_reach; ++reach) {
+			for (uint64_t length = 0; length <= edge_length; ++length) {
+				page_buffer data{ needle };
+				uint8_t* const start{ data.edge - reach };
+				std::fill_n(start, length, static_cast<uint8_t>('a'));
+				failures += kernel_type::impl(start, length) == nullptr ? 0u : 1u;
+				for (uint64_t x = length; x > 0; --x) {
+					start[x - 1] = needle;
+					failures += kernel_type::impl(start, length) == start + x - 1 ? 0u : 1u;
+				}
+			}
+		}
+		return failures;
+	}
+
 	template<typename kernel_type> BNCH_SWT_NOINLINE static uint64_t memchar_failures() {
 		uint64_t failures{};
 		for (uint64_t length = 0; length <= max_length; ++length) {
@@ -194,8 +258,18 @@ struct kernel_verifier {
 		bool valid{ true };
 		valid = report("comparison jsonifier-current", comparison_failures<current_comparison>()) && valid;
 		valid = report("comparison jsonifier-per-isa", comparison_failures<per_isa_comparison>()) && valid;
+		valid = report("comparison jsonifier-per-isa at page edges", comparison_edge_failures<per_isa_comparison>()) && valid;
+		valid = report("comparison jsonifier-branchy", comparison_failures<branchy_comparison>()) && valid;
 		valid = report("memchar jsonifier-current", memchar_failures<current_memchar>()) && valid;
 		valid = report("memchar jsonifier-per-isa", memchar_failures<per_isa_memchar>()) && valid;
+		valid = report("memchar jsonifier-per-isa at page edges", memchar_edge_failures<per_isa_memchar>()) && valid;
+		valid = report("memchar jsonifier-branchy", memchar_failures<branchy_memchar>()) && valid;
+#if JSONIFIER_AVX512
+		valid = report("comparison jsonifier-masked32", comparison_failures<masked32_comparison>()) && valid;
+		valid = report("comparison jsonifier-masked32 at page edges", comparison_edge_failures<masked32_comparison>()) && valid;
+		valid = report("memchar jsonifier-masked32", memchar_failures<masked32_memchar>()) && valid;
+		valid = report("memchar jsonifier-masked32 at page edges", memchar_edge_failures<masked32_memchar>()) && valid;
+#endif
 		return valid;
 	}
 };
@@ -208,6 +282,10 @@ template<uint64_t min_length, uint64_t max_length> struct length_class {
 		stage_type::run_benchmark<test_name, "std::memcmp", comparison_runner<std_comparison>>(data);
 		stage_type::run_benchmark<test_name, "jsonifier-current", comparison_runner<current_comparison>>(data);
 		stage_type::run_benchmark<test_name, "jsonifier-per-isa", comparison_runner<per_isa_comparison>>(data);
+		stage_type::run_benchmark<test_name, "jsonifier-branchy", comparison_runner<branchy_comparison>>(data);
+#if JSONIFIER_AVX512
+		stage_type::run_benchmark<test_name, "jsonifier-masked32", comparison_runner<masked32_comparison>>(data);
+#endif
 		std::cout << stage_type::get_test_results(test_name.operator std::string_view()).to_markdown() << std::endl;
 	}
 
@@ -216,6 +294,10 @@ template<uint64_t min_length, uint64_t max_length> struct length_class {
 		stage_type::run_benchmark<test_name, "std::memchr", memchar_runner<std_memchar>>(data);
 		stage_type::run_benchmark<test_name, "jsonifier-current", memchar_runner<current_memchar>>(data);
 		stage_type::run_benchmark<test_name, "jsonifier-per-isa", memchar_runner<per_isa_memchar>>(data);
+		stage_type::run_benchmark<test_name, "jsonifier-branchy", memchar_runner<branchy_memchar>>(data);
+#if JSONIFIER_AVX512
+		stage_type::run_benchmark<test_name, "jsonifier-masked32", memchar_runner<masked32_memchar>>(data);
+#endif
 		std::cout << stage_type::get_test_results(test_name.operator std::string_view()).to_markdown() << std::endl;
 	}
 };

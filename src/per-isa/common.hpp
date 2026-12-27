@@ -22,6 +22,19 @@ namespace per_isa {
 		}
 	};
 
+	struct page_guard {
+		static constexpr uint64_t pageSize{ 4096 };
+		static constexpr uint64_t loadSize{ 16 };
+
+		template<typename... pointer_types> JSONIFIER_INLINE static bool crosses(const pointer_types*... data) noexcept {
+			return ((std::bit_cast<uint64_t>(data) | ...) & (pageSize - 1)) > pageSize - loadSize;
+		}
+	};
+
+	JSONIFIER_INLINE uint64_t lowBits(const uint64_t count) noexcept {
+		return (uint64_t{ 1 } << count) - 1;
+	}
+
 	struct short_comparison {
 		template<typename word_type> JSONIFIER_INLINE static bool overlapped(const uint8_t* lhs, const uint8_t* rhs, const uint64_t highOffset) noexcept {
 			const word_type low{ loader<word_type>::impl(lhs) ^ loader<word_type>::impl(rhs) };
@@ -42,6 +55,10 @@ namespace per_isa {
 			const uint64_t middle{ length >> 1 };
 			const uint64_t last{ length - 1 };
 			return ((lhs[0] ^ rhs[0]) | (lhs[middle] ^ rhs[middle]) | (lhs[last] ^ rhs[last])) == 0;
+		}
+
+		JSONIFIER_COLD static bool coldImpl(const uint8_t* lhs, const uint8_t* rhs, const uint64_t length) noexcept {
+			return impl(lhs, rhs, length);
 		}
 	};
 
@@ -83,15 +100,37 @@ namespace per_isa {
 			const uint64_t mask{ matches(first | (middle << 8) | (last << 16) | (~needles << 24)) };
 			return mask != 0 ? data + firstLane(mask) : nullptr;
 		}
+
+		JSONIFIER_COLD static const uint8_t* coldImpl(const uint8_t* data, const uint64_t length) noexcept {
+			return impl(data, length);
+		}
+	};
+
+	template<typename blocks> struct branchy_comparison : public blocks {
+		static constexpr uint64_t shortLimit{ 15 };
+
+		JSONIFIER_INLINE static bool equalShort(const uint8_t* lhs, const uint8_t* rhs, const uint64_t length) noexcept {
+			return short_comparison::impl(lhs, rhs, length);
+		}
+	};
+
+	template<typename blocks, uint8_t value> struct branchy_memchar : public blocks {
+		static constexpr uint64_t shortLimit{ 15 };
+
+		JSONIFIER_INLINE static const uint8_t* findShort(const uint8_t* data, const uint64_t length) noexcept {
+			return short_memchar<value>::impl(data, length);
+		}
 	};
 
 	template<typename blocks> struct cascading_comparison {
 		JSONIFIER_INLINE static bool impl(const uint8_t* lhs, const uint8_t* rhs, const uint64_t length) noexcept {
-			if (length < 16) {
-				return short_comparison::impl(lhs, rhs, length);
+			if (length <= blocks::shortLimit) {
+				return blocks::equalShort(lhs, rhs, length);
 			}
-			if (length <= 32) {
-				return blocks::equal32(lhs, rhs, length - 16);
+			if constexpr (blocks::shortLimit < 32) {
+				if (length <= 32) {
+					return blocks::equal32(lhs, rhs, length - 16);
+				}
 			}
 			if (length <= 64) {
 				return blocks::equal64(lhs, rhs, length - 32);
@@ -109,26 +148,28 @@ namespace per_isa {
 		}
 	};
 
-	template<template<uint8_t> typename blocks, uint8_t value> struct cascading_memchar {
+	template<typename blocks> struct cascading_memchar {
 		JSONIFIER_INLINE static const uint8_t* impl(const uint8_t* data, const uint64_t length) noexcept {
-			if (length < 16) {
-				return short_memchar<value>::impl(data, length);
+			if (length <= blocks::shortLimit) {
+				return blocks::findShort(data, length);
 			}
-			if (length <= 32) {
-				return blocks<value>::find32(data, length - 16);
+			if constexpr (blocks::shortLimit < 32) {
+				if (length <= 32) {
+					return blocks::find32(data, length - 16);
+				}
 			}
 			if (length <= 64) {
-				return blocks<value>::find64(data, length - 32);
+				return blocks::find64(data, length - 32);
 			}
 			const uint8_t* const tail{ data + length - 64 };
 			do {
-				const uint8_t* const found{ blocks<value>::findBlock(data) };
+				const uint8_t* const found{ blocks::findBlock(data) };
 				if (found != nullptr) {
 					return found;
 				}
 				data += 64;
 			} while (data < tail);
-			return blocks<value>::findBlock(tail);
+			return blocks::findBlock(tail);
 		}
 	};
 
