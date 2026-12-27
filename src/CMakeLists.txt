@@ -61,7 +61,21 @@ if (NOT BNCH_SWT_CUDA)
 
 endif()
 
-target_link_libraries(benchmarksuite-main PRIVATE benchmarksuite::benchmarksuite)
+include(FetchContent)
+
+FetchContent_Declare(
+    jsonifier
+    GIT_REPOSITORY https://github.com/nihilai-collective/Jsonifier.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+    SYSTEM
+)
+
+FetchContent_MakeAvailable(jsonifier)
+
+set_target_properties(benchmarksuite-main PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_SCAN_FOR_MODULES OFF)
+
+target_link_libraries(benchmarksuite-main PRIVATE benchmarksuite::benchmarksuite Jsonifier::Jsonifier)
 
 set(BNCH_SWT_MSVC_COMPILER_OPTIONS
     /wd4820
