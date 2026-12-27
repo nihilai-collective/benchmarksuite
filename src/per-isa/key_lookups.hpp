@@ -17,6 +17,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "stage_config.hpp"
 #include "bounded.hpp"
 #include "neon.hpp"
 #include "avx.hpp"
@@ -120,8 +121,7 @@ namespace key_lookups {
 		return count;
 	}
 
-	using stage_type = benchmarksuite::benchmark_stage<"key-lookups",
-		benchmarksuite::stage_config_data{ .max_time_in_s = 8, .clear_cpu_caches_before_iterations = false, .include_non_converged_results = true }>;
+	using stage_type = benchmarksuite::benchmark_stage<"key-lookups", config>;
 
 	template<benchmarksuite::string_literal test_name, uint64_t length> BNCH_SWT_NOINLINE bool run(const std::string& document_name) {
 		lookup_trace trace{};

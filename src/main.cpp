@@ -14,6 +14,7 @@
 #include <vector>
 #include <jsonifier>
 #include <benchmarksuite>
+#include "per-isa/stage_config.hpp"
 #include "per-isa/avx.hpp"
 #include "per-isa/neon.hpp"
 #include "per-isa/key_lookups.hpp"
@@ -275,7 +276,7 @@ struct kernel_verifier {
 	}
 };
 
-using stage_type = benchmarksuite::benchmark_stage<"memchar-comparison", benchmarksuite::stage_config_data{ .max_time_in_s = 3, .include_non_converged_results = true }>;
+using stage_type = benchmarksuite::benchmark_stage<"memchar-comparison", config>;
 
 template<uint64_t min_length, uint64_t max_length> struct length_class {
 	template<benchmarksuite::string_literal test_name, event_kind kind> BNCH_SWT_NOINLINE static void run_comparison() {
