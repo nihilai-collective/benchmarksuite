@@ -154,6 +154,20 @@ namespace per_isa {
 
 	using simd512 = jsonifier::internal::jsonifier_simd_int_512;
 
+	template<> struct avx_literal<64> {
+		JSONIFIER_INLINE static simd512 difference(const uint8_t* data, const uint8_t* literal) noexcept {
+			return simd::opXor(simd::gatherValuesU<simd512>(data), simd::gatherValues<simd512>(literal));
+		}
+
+		JSONIFIER_INLINE static simd512 combine(const simd512 lhs, const simd512 rhs) noexcept {
+			return simd::opOr(lhs, rhs);
+		}
+
+		JSONIFIER_INLINE static bool allZero(const simd512 value) noexcept {
+			return _mm512_test_epi64_mask(value, value) == 0;
+		}
+	};
+
 	template<uint64_t limit> struct masked_register;
 
 	template<> struct masked_register<16> {
@@ -250,18 +264,21 @@ namespace per_isa {
 	};
 
 	template<auto string> using native_literal	 = masked_literal_steps<string, jsonifier::internal::make_integer_sequence<(string.size() + 63) / 64>>;
+	template<auto string> using native_overlap	 = overlapped_literal<avx_literal, 64, string>;
 	using native_comparison						 = avx512_comparison<16>;
 	template<uint8_t value> using native_memchar = avx512_memchar<value, 16>;
 
 	#elif JSONIFIER_AVX2
 
 	template<auto string> using native_literal	 = overlapped_literal<avx_literal, 32, string>;
+	template<auto string> using native_overlap	 = native_literal<string>;
 	using native_comparison						 = avx2_comparison;
 	template<uint8_t value> using native_memchar = avx2_memchar<value>;
 
 	#else
 
 	template<auto string> using native_literal	 = overlapped_literal<avx_literal, 16, string>;
+	template<auto string> using native_overlap	 = native_literal<string>;
 	using native_comparison						 = avx_comparison;
 	template<uint8_t value> using native_memchar = avx_memchar<value>;
 

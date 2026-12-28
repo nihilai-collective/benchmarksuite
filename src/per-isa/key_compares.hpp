@@ -30,7 +30,7 @@
 namespace key_compares {
 
 	static constexpr uint64_t comparesPerRun{ 4096 };
-	static constexpr uint64_t contenderCount{ 6 };
+	static constexpr uint64_t contenderCount{ 7 };
 	static constexpr uint64_t timingRounds{ 32 };
 	static constexpr uint64_t timingsPerRound{ 128 };
 
@@ -78,6 +78,11 @@ namespace key_compares {
 	template<> struct contender<5> {
 		static constexpr benchmarksuite::string_literal name{ "jsonifier-cascade" };
 		template<auto string> using compare_type = per_isa::cascading_literal<string>;
+	};
+
+	template<> struct contender<6> {
+		static constexpr benchmarksuite::string_literal name{ "jsonifier-overlap" };
+		template<auto string> using compare_type = per_isa::overlapping_literal<string>;
 	};
 
 	struct compare_trace {
@@ -220,6 +225,7 @@ namespace key_compares {
 				(recordWhen<indices>(trace, round + 3), ...);
 				(recordWhen<indices>(trace, round + 4), ...);
 				(recordWhen<indices>(trace, round + 5), ...);
+				(recordWhen<indices>(trace, round + 6), ...);
 			}
 			(print<indices>(), ...);
 			return true;

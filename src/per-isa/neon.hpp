@@ -113,6 +113,7 @@ namespace per_isa {
 	};
 
 	template<auto string> using native_literal	 = overlapped_literal<neon_literal, 16, string>;
+	template<auto string> using native_overlap	 = native_literal<string>;
 	using native_comparison						 = neon_comparison;
 	template<uint8_t value> using native_memchar = neon_memchar<value>;
 
