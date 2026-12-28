@@ -14,9 +14,12 @@
 #include <fstream>
 #include <cstdint>
 #include <cstring>
+#include <chrono>
+#include <array>
 #include <random>
 #include <string>
 #include <vector>
+#include <string_view>
 #include "stage_config.hpp"
 #include "bounded.hpp"
 #include "neon.hpp"
@@ -26,6 +29,9 @@ namespace key_lookups {
 
 	static constexpr uint64_t runLength{ 512 };
 	static constexpr uint64_t runCount{ 8 };
+	static constexpr uint64_t contenderCount{ 4 };
+	static constexpr uint64_t timingRounds{ 32 };
+	static constexpr uint64_t timingsPerRound{ 128 };
 
 	struct lookup_trace {
 		std::mt19937_64 engine{ 0x5EEDull };
@@ -123,7 +129,90 @@ namespace key_lookups {
 
 	using stage_type = benchmarksuite::benchmark_stage<"key-lookups", config>;
 
-	template<benchmarksuite::string_literal test_name, uint64_t length> BNCH_SWT_NOINLINE bool run(const std::string& document_name) {
+	template<uint64_t index, uint64_t length> struct contender;
+
+	template<uint64_t length> struct contender<0, length> {
+		static constexpr benchmarksuite::string_literal name{ "std::memchr" };
+		using lookup_type = std_lookup<length>;
+	};
+
+	template<uint64_t length> struct contender<1, length> {
+		static constexpr benchmarksuite::string_literal name{ "jsonifier-current" };
+		using lookup_type = current_lookup<length>;
+	};
+
+	template<uint64_t length> struct contender<2, length> {
+		static constexpr benchmarksuite::string_literal name{ "jsonifier-bounded" };
+		using lookup_type = bounded_lookup<length>;
+	};
+
+	template<uint64_t length> struct contender<3, length> {
+		static constexpr benchmarksuite::string_literal name{ "jsonifier-per-isa" };
+		using lookup_type = per_isa_lookup<length>;
+	};
+
+	template<benchmarksuite::string_literal test_name, uint64_t length, uint64_t rotation, uint64_t position = 0> BNCH_SWT_NOINLINE void run_contenders(lookup_trace& trace) {
+		using contender_type = contender<(rotation + position) % contenderCount, length>;
+		stage_type::run_benchmark<test_name, contender_type::name, lookup_runner<typename contender_type::lookup_type>>(trace);
+		if constexpr (position + 1 < contenderCount) {
+			run_contenders<test_name, length, rotation, position + 1>(trace);
+		}
+	}
+
+	template<uint64_t length> struct timing_profile {
+		std::array<std::vector<double>, contenderCount> timings{};
+
+		template<uint64_t index> BNCH_SWT_NOINLINE void record(lookup_trace& trace) {
+			using runner_type = lookup_runner<typename contender<index, length>::lookup_type>;
+			for (uint64_t x = 0; x < timingsPerRound; ++x) {
+				runner_type::before(trace);
+				const auto start = std::chrono::steady_clock::now();
+				runner_type::impl(trace);
+				const auto end = std::chrono::steady_clock::now();
+				timings[index].emplace_back(std::chrono::duration<double, std::nano>{ end - start }.count());
+			}
+		}
+
+		BNCH_SWT_NOINLINE void record_rotated(lookup_trace& trace) {
+			for (uint64_t round = 0; round < timingRounds; ++round) {
+				for (uint64_t position = 0; position < contenderCount; ++position) {
+					switch ((round + position) % contenderCount) {
+						case 0: {
+							record<0>(trace);
+							break;
+						}
+						case 1: {
+							record<1>(trace);
+							break;
+						}
+						case 2: {
+							record<2>(trace);
+							break;
+						}
+						default: {
+							record<3>(trace);
+							break;
+						}
+					}
+				}
+			}
+		}
+
+		template<uint64_t index = 0> BNCH_SWT_NOINLINE void print(const std::string_view test_name) {
+			std::vector<double>& values{ timings[index] };
+			std::sort(values.begin(), values.end());
+			const double median{ values[values.size() / 2] };
+			const auto slow_begin = std::upper_bound(values.begin(), values.end(), median * 1.5);
+			const double slow_share{ static_cast<double>(values.end() - slow_begin) * 100.0 / static_cast<double>(values.size()) };
+			std::cout << "timing " << test_name << " " << contender<index, length>::name.operator std::string_view() << ": fastest " << values.front() << " ns, median " << median
+					  << " ns, p90 " << values[values.size() * 9 / 10] << " ns, slower than 1.5x median " << slow_share << "%" << std::endl;
+			if constexpr (index + 1 < contenderCount) {
+				print<index + 1>(test_name);
+			}
+		}
+	};
+
+	template<benchmarksuite::string_literal test_name, uint64_t length, uint64_t rotation> BNCH_SWT_NOINLINE bool run(const std::string& document_name) {
 		lookup_trace trace{};
 		if (!trace.load(document_name, length)) {
 			return false;
@@ -135,17 +224,17 @@ namespace key_lookups {
 		if (failure_count != 0) {
 			return false;
 		}
-		stage_type::run_benchmark<test_name, "std::memchr", lookup_runner<std_lookup<length>>>(trace);
-		stage_type::run_benchmark<test_name, "jsonifier-current", lookup_runner<current_lookup<length>>>(trace);
-		stage_type::run_benchmark<test_name, "jsonifier-bounded", lookup_runner<bounded_lookup<length>>>(trace);
-		stage_type::run_benchmark<test_name, "jsonifier-per-isa", lookup_runner<per_isa_lookup<length>>>(trace);
+		run_contenders<test_name, length, rotation>(trace);
 		std::cout << stage_type::get_test_results(test_name.operator std::string_view()).to_markdown() << std::endl;
+		timing_profile<length> profile{};
+		profile.record_rotated(trace);
+		profile.print(test_name.operator std::string_view());
 		return true;
 	}
 
 	BNCH_SWT_NOINLINE bool run_all() {
-		return run<"semantic-scholar-15", 15>("Semantic Scholar") && run<"twitter-34", 34>("Twitter") && run<"twitter-27", 27>("Twitter") &&
-			run<"instruments-34", 34>("Instruments") && run<"instruments-18", 18>("Instruments") && run<"instruments-17", 17>("Instruments");
+		return run<"semantic-scholar-15", 15, 0>("Semantic Scholar") && run<"twitter-34", 34, 1>("Twitter") && run<"twitter-27", 27, 2>("Twitter") &&
+			run<"instruments-34", 34, 3>("Instruments") && run<"instruments-18", 18, 0>("Instruments") && run<"instruments-17", 17, 1>("Instruments");
 	}
 
 }
