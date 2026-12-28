@@ -33,6 +33,9 @@ namespace benchmarksuite::internal {
 			int32_t group = -1;
 			for (uint32_t orig_index = 0; orig_index < config_arrray.size(); ++orig_index) {
 				attribs.config = static_cast<long long unsigned int>(config_arrray[orig_index]);
+				if (is_cache_event(config_arrray[orig_index]) && !cache_event_counts(attribs)) {
+					continue;
+				}
 				int32_t _fd	   = static_cast<int32_t>(syscall(__NR_perf_event_open, &attribs, pid, cpu, group, flags));
 				if (_fd == -1) {
 					continue;
@@ -135,6 +138,44 @@ namespace benchmarksuite::internal {
 
 		static constexpr std::array<perf_hw_id, max_events> config_arrray{ { PERF_COUNT_HW_CPU_CYCLES, PERF_COUNT_HW_INSTRUCTIONS, PERF_COUNT_HW_BRANCH_INSTRUCTIONS,
 			PERF_COUNT_HW_BRANCH_MISSES, PERF_COUNT_HW_CACHE_REFERENCES, PERF_COUNT_HW_CACHE_MISSES } };
+
+		static constexpr uint64_t probe_line_size{ 64 };
+		static constexpr uint64_t probe_lines{ 64 };
+		static constexpr uint64_t probe_rounds{ 16 };
+
+		BNCH_SWT_HOST static bool is_cache_event(perf_hw_id event) noexcept {
+			return event == PERF_COUNT_HW_CACHE_REFERENCES || event == PERF_COUNT_HW_CACHE_MISSES;
+		}
+
+		BNCH_SWT_HOST static void miss_every_cache() noexcept {
+			alignas(probe_line_size) std::array<uint8_t, probe_line_size * probe_lines> buffer{};
+			const volatile uint8_t* const lines = buffer.data();
+			for (uint64_t round = 0; round < probe_rounds; ++round) {
+				for (uint64_t i = 0; i < buffer.size(); i += probe_line_size) {
+					_mm_clflush(buffer.data() + i);
+				}
+				_mm_mfence();
+				for (uint64_t i = 0; i < buffer.size(); i += probe_line_size) {
+					static_cast<void>(lines[i]);
+				}
+				_mm_mfence();
+			}
+		}
+
+		BNCH_SWT_HOST static bool cache_event_counts(perf_event_attr attribs) noexcept {
+			attribs.read_format	   = PERF_FORMAT_TOTAL_TIME_RUNNING;
+			const int32_t probe_fd = static_cast<int32_t>(syscall(__NR_perf_event_open, &attribs, 0, -1, -1, 0UL));
+			if (probe_fd == -1) {
+				return true;
+			}
+			std::array<uint64_t, 2> count_and_time_running{};
+			ioctl(probe_fd, PERF_EVENT_IOC_ENABLE, 0);
+			miss_every_cache();
+			ioctl(probe_fd, PERF_EVENT_IOC_DISABLE, 0);
+			const bool was_read = read(probe_fd, count_and_time_running.data(), sizeof(count_and_time_running)) == static_cast<ssize_t>(sizeof(count_and_time_running));
+			close(probe_fd);
+			return !was_read || count_and_time_running[1] == 0 || count_and_time_running[0] > 0;
+		}
 
 		BNCH_SWT_HOST void report_error(std::string_view error) noexcept {
 			if (working) {
