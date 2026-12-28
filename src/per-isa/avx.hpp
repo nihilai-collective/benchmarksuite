@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include "literals.hpp"
 #include "common.hpp"
 
 #if JSONIFIER_ANY_AVX
@@ -79,6 +80,22 @@ namespace per_isa {
 		}
 	};
 
+	template<uint64_t width> struct avx_literal;
+
+	template<> struct avx_literal<16> {
+		JSONIFIER_INLINE static simd128 difference(const uint8_t* data, const uint8_t* literal) noexcept {
+			return simd::opXor(simd::gatherValuesU<simd128>(data), simd::gatherValues<simd128>(literal));
+		}
+
+		JSONIFIER_INLINE static simd128 combine(const simd128 lhs, const simd128 rhs) noexcept {
+			return simd::opOr(lhs, rhs);
+		}
+
+		JSONIFIER_INLINE static bool allZero(const simd128 value) noexcept {
+			return simd::opTest(value) != 0;
+		}
+	};
+
 	#if JSONIFIER_AVX2 || JSONIFIER_AVX512
 
 	using simd256 = jsonifier::internal::jsonifier_simd_int_256;
@@ -114,6 +131,20 @@ namespace per_isa {
 
 		JSONIFIER_INLINE static const uint8_t* findBlock(const uint8_t* data) noexcept {
 			return find64(data, 32);
+		}
+	};
+
+	template<> struct avx_literal<32> {
+		JSONIFIER_INLINE static simd256 difference(const uint8_t* data, const uint8_t* literal) noexcept {
+			return simd::opXor(simd::gatherValuesU<simd256>(data), simd::gatherValues<simd256>(literal));
+		}
+
+		JSONIFIER_INLINE static simd256 combine(const simd256 lhs, const simd256 rhs) noexcept {
+			return simd::opOr(lhs, rhs);
+		}
+
+		JSONIFIER_INLINE static bool allZero(const simd256 value) noexcept {
+			return simd::opTest(value) != 0;
 		}
 	};
 
@@ -153,6 +184,41 @@ namespace per_isa {
 		}
 	};
 
+	template<> struct masked_register<64> {
+		JSONIFIER_INLINE static simd512 load(const uint8_t* data, const uint64_t mask) noexcept {
+			return _mm512_maskz_loadu_epi8(static_cast<__mmask64>(mask), data);
+		}
+
+		JSONIFIER_INLINE static uint64_t different(const simd512 lhs, const simd512 rhs) noexcept {
+			return _mm512_cmpneq_epi8_mask(lhs, rhs);
+		}
+	};
+
+	template<auto string, typename integer_sequence> struct masked_literal_steps;
+
+	template<auto string, uint64_t... indices> struct masked_literal_steps<string, jsonifier::internal::integer_sequence<indices...>> {
+		static constexpr uint64_t width{ std::min(std::bit_ceil(string.size()), uint64_t{ 64 }) };
+		using register_type = masked_register<width>;
+
+		JSONIFIER_INLINE static bool impl(const uint8_t* data) noexcept {
+			return (difference<indices>(data) | ...) == 0;
+		}
+
+	  protected:
+		template<uint64_t index> JSONIFIER_INLINE static uint64_t difference(const uint8_t* data) noexcept {
+			static constexpr uint64_t offset{ index * width };
+			static constexpr uint64_t count{ std::min(string.size() - offset, width) };
+			static constexpr uint64_t mask{ ~uint64_t{ 0 } >> (64 - count) };
+			using simd_type = decltype(register_type::load(data, mask));
+			const simd_type literal{ simd::gatherValues<simd_type>(literal_window<string, offset, width>::bytes.values) };
+			if constexpr (count == width) {
+				return register_type::different(simd::gatherValuesU<simd_type>(data + offset), literal);
+			} else {
+				return register_type::different(register_type::load(data + offset, mask), literal);
+			}
+		}
+	};
+
 	template<uint64_t limit> struct avx512_comparison : public avx2_comparison {
 		static constexpr uint64_t shortLimit{ limit };
 
@@ -183,16 +249,19 @@ namespace per_isa {
 		}
 	};
 
+	template<auto string> using native_literal	 = masked_literal_steps<string, jsonifier::internal::make_integer_sequence<(string.size() + 63) / 64>>;
 	using native_comparison						 = avx512_comparison<16>;
 	template<uint8_t value> using native_memchar = avx512_memchar<value, 16>;
 
 	#elif JSONIFIER_AVX2
 
+	template<auto string> using native_literal	 = overlapped_literal<avx_literal, 32, string>;
 	using native_comparison						 = avx2_comparison;
 	template<uint8_t value> using native_memchar = avx2_memchar<value>;
 
 	#else
 
+	template<auto string> using native_literal	 = overlapped_literal<avx_literal, 16, string>;
 	using native_comparison						 = avx_comparison;
 	template<uint8_t value> using native_memchar = avx_memchar<value>;
 

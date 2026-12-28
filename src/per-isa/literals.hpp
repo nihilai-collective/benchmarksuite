@@ -86,6 +86,57 @@ namespace per_isa {
 		}
 	};
 
+	template<template<uint64_t> typename blocks, uint64_t width, auto string, typename integer_sequence> struct overlapped_literal_steps;
+
+	template<template<uint64_t> typename blocks, uint64_t width, auto string, uint64_t... indices>
+	struct overlapped_literal_steps<blocks, width, string, jsonifier::internal::integer_sequence<indices...>> {
+		JSONIFIER_INLINE static bool impl(const uint8_t* data) noexcept {
+			auto result{ difference<0>(data) };
+			((result = blocks<width>::combine(result, difference<indices + 1>(data))), ...);
+			return blocks<width>::allZero(result);
+		}
+
+	  protected:
+		template<uint64_t index> JSONIFIER_INLINE static auto difference(const uint8_t* data) noexcept {
+			static constexpr uint64_t offset{ std::min(index * width, string.size() - width) };
+			return blocks<width>::difference(data + offset, literal_window<string, offset, width>::bytes.values);
+		}
+	};
+
+	template<uint64_t length, uint64_t widest> struct overlapped_literal_traits {
+		static constexpr uint64_t width{ std::min(std::bit_floor(length), widest) };
+		static constexpr uint64_t extraSteps{ (length - 1) / width };
+	};
+
+	template<template<uint64_t> typename blocks, uint64_t widest, auto string> using overlapped_literal =
+		overlapped_literal_steps<blocks, overlapped_literal_traits<string.size(), widest>::width, string,
+			jsonifier::internal::make_integer_sequence<overlapped_literal_traits<string.size(), widest>::extraSteps>>;
+
+	template<auto string> struct word_literal {
+		static constexpr uint64_t lowBytes{ std::min(std::bit_floor(string.size()), uint64_t{ 8 }) };
+		static constexpr uint64_t remainder{ string.size() - lowBytes };
+#if JSONIFIER_ARCH_X64
+		static constexpr uint64_t highBytes{ std::bit_ceil(remainder) };
+#else
+		static constexpr uint64_t highBytes{ lowBytes };
+#endif
+
+		JSONIFIER_INLINE static bool impl(const uint8_t* data) noexcept {
+			if constexpr (remainder == 0) {
+				return difference<0, lowBytes>(data) == 0;
+			} else {
+				return (difference<0, lowBytes>(data) | difference<string.size() - highBytes, highBytes>(data)) == 0;
+			}
+		}
+
+	  protected:
+		template<uint64_t offset, uint64_t width> JSONIFIER_INLINE static uint64_t difference(const uint8_t* data) noexcept {
+			using word_type = jsonifier::internal::convert_length_to_int_t<width>;
+			static constexpr word_type literal{ std::bit_cast<word_type>(literal_window<string, offset, width>::bytes) };
+			return static_cast<uint64_t>(static_cast<word_type>(loader<word_type>::impl(data + offset) ^ literal));
+		}
+	};
+
 	template<auto string> struct exact_literal {
 		JSONIFIER_INLINE static bool impl(const uint8_t* data, const uint64_t remaining) noexcept {
 			return remaining >= string.size() && jsonifier::internal::string_literal_comparator_impl<decltype(string), string>::impl(data) != nullptr;

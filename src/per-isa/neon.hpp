@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include "literals.hpp"
 #include "common.hpp"
 
 #if JSONIFIER_NEON
@@ -95,6 +96,23 @@ namespace per_isa {
 		}
 	};
 
+	template<uint64_t width> struct neon_literal;
+
+	template<> struct neon_literal<16> {
+		JSONIFIER_INLINE static uint8x16_t difference(const uint8_t* data, const uint8_t* literal) noexcept {
+			return veorq_u8(vld1q_u8(data), vld1q_u8(literal));
+		}
+
+		JSONIFIER_INLINE static uint8x16_t combine(const uint8x16_t lhs, const uint8x16_t rhs) noexcept {
+			return vorrq_u8(lhs, rhs);
+		}
+
+		JSONIFIER_INLINE static bool allZero(const uint8x16_t value) noexcept {
+			return neon_comparison::allZero(value);
+		}
+	};
+
+	template<auto string> using native_literal	 = overlapped_literal<neon_literal, 16, string>;
 	using native_comparison						 = neon_comparison;
 	template<uint8_t value> using native_memchar = neon_memchar<value>;
 
