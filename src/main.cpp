@@ -18,6 +18,7 @@
 #include "per-isa/avx.hpp"
 #include "per-isa/neon.hpp"
 #include "per-isa/key_lookups.hpp"
+#include "per-isa/key_compares.hpp"
 
 static constexpr uint8_t needle{ '"' };
 
@@ -307,6 +308,10 @@ template<uint64_t min_length, uint64_t max_length> struct length_class {
 int32_t main() {
 	benchmarksuite::pin_for_benchmark();
 	std::cout << "jsonifier: " << jsonifier::cpuArchName << std::endl;
+	if (!key_compares::run_all()) {
+		return 1;
+	}
+	std::cout << key_compares::stage_type::get_all_results().to_csv() << std::endl;
 	if (!kernel_verifier::impl() || !key_lookups::run_all()) {
 		return 1;
 	}
