@@ -20,10 +20,12 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 inline constexpr uint64_t max_chars_per_value{ 32 };
 inline constexpr uint64_t uint_test_count{ 200 };
+inline constexpr uint64_t shuffled_copies{ 500 };
 
 inline std::vector<char> json_buffer{};
 inline std::vector<std::string> value_strings{};
@@ -58,10 +60,12 @@ template<typename writer_type> struct json_array_layout {
 template<typename writer_type> struct string_layout {
 	BNCH_SWT_HOST static uint64_t impl(const std::vector<uint64_t>& values) {
 		uint64_t bytes{};
-		for (uint64_t x = 0; x < values.size(); ++x) {
-			char* const start{ value_strings[x].data() };
-			bytes += static_cast<uint64_t>(writer_type::write(start, values[x]) - start);
-			benchmarksuite::do_not_optimize_away(value_strings[x]);
+		for (uint64_t x = 0; x < values.size(); x += uint_test_count) {
+			for (uint64_t y = 0; y < uint_test_count; ++y) {
+				char* const start{ value_strings[y].data() };
+				bytes += static_cast<uint64_t>(writer_type::write(start, values[x + y]) - start);
+				benchmarksuite::do_not_optimize_away(value_strings[y]);
+			}
 		}
 		return bytes;
 	}
@@ -122,6 +126,33 @@ struct dataset_loader {
 	}
 };
 
+struct shuffled_dataset {
+	static uint64_t random_with_digits(std::mt19937_64& engine, const uint64_t digits) {
+		uint64_t lowest{ 1 };
+		for (uint64_t x = 1; x < digits; ++x) {
+			lowest *= 10;
+		}
+		const uint64_t highest{ digits == 20 ? std::numeric_limits<uint64_t>::max() : lowest * 9 + (lowest - 1) };
+		const uint64_t first{ digits == 1 ? 0 : lowest };
+		return first + engine() % (highest - first + 1);
+	}
+
+	static std::vector<uint64_t> impl(const std::vector<uint64_t>& source) {
+		std::mt19937_64 engine{ 0x5eedULL };
+		std::vector<uint64_t> values{};
+		values.reserve(source.size() * shuffled_copies);
+		for (uint64_t x = 0; x < shuffled_copies; ++x) {
+			for (const uint64_t value: source) {
+				values.emplace_back(random_with_digits(engine, std::to_string(value).size()));
+			}
+		}
+		for (uint64_t x = values.size() - 1; x > 0; --x) {
+			std::swap(values[x], values[engine() % (x + 1)]);
+		}
+		return values;
+	}
+};
+
 struct digit_histogram {
 	static void print(const std::string_view name, const std::vector<uint64_t>& values) {
 		std::array<uint64_t, 21> lengths{};
@@ -149,11 +180,13 @@ template<typename writer_type> struct correctness_checker {
 		}
 	}
 
-	static void impl(const std::string_view name, const std::vector<uint64_t>& values) {
+	static void impl(const std::string_view name, const std::vector<uint64_t>& values, const std::vector<uint64_t>& shuffled) {
 		uint64_t checked{};
-		for (const uint64_t value: values) {
-			check(name, value);
-			++checked;
+		for (const auto* dataset: { &values, &shuffled }) {
+			for (const uint64_t value: *dataset) {
+				check(name, value);
+				++checked;
+			}
 		}
 		for (uint64_t power{ 1 };; power *= 10) {
 			check(name, power - 1);
@@ -190,14 +223,16 @@ template<benchmarksuite::string_literal test_name, template<typename> typename l
 
 int32_t main() {
 	const std::vector<uint64_t> values{ dataset_loader::impl() };
+	const std::vector<uint64_t> shuffled{ shuffled_dataset::impl(values) };
 	digit_histogram::print("Uint64 Test", values);
-	json_buffer.resize((values.size() + 2) * max_chars_per_value);
-	value_strings.assign(values.size(), std::string(max_chars_per_value, '\0'));
+	digit_histogram::print("Uint64 Test Shuffled", shuffled);
+	json_buffer.resize((shuffled.size() + 2) * max_chars_per_value);
+	value_strings.assign(uint_test_count, std::string(max_chars_per_value, '\0'));
 
-	correctness_checker<jsonifier_writer>::impl("jsonifier", values);
+	correctness_checker<jsonifier_writer>::impl("jsonifier", values, shuffled);
 #if defined(CHAMPAGNE_LEMIRE_AVX512) && CHAMPAGNE_LEMIRE_AVX512
-	correctness_checker<homogeneous_writer>::impl("champagne-lemire (homogeneous)", values);
-	correctness_checker<heterogeneous_writer>::impl("champagne-lemire (heterogeneous)", values);
+	correctness_checker<homogeneous_writer>::impl("champagne-lemire (homogeneous)", values, shuffled);
+	correctness_checker<heterogeneous_writer>::impl("champagne-lemire (heterogeneous)", values, shuffled);
 #else
 	std::cout << "champagne-lemire: skipped, this build has no AVX-512 IFMA and VBMI" << std::endl;
 #endif
@@ -205,6 +240,8 @@ int32_t main() {
 	benchmarksuite::pin_for_benchmark();
 	test_runner<"Uint64 Test (JSON Array)", json_array_layout>::impl(values);
 	test_runner<"Uint64 Test (Pre-Sized Strings)", string_layout>::impl(values);
+	test_runner<"Uint64 Test Shuffled (JSON Array)", json_array_layout>::impl(shuffled);
+	test_runner<"Uint64 Test Shuffled (Pre-Sized Strings)", string_layout>::impl(shuffled);
 	std::cout << stage_type::get_all_results().to_csv() << std::endl;
 	return 0;
 }
