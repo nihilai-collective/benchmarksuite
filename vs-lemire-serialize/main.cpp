@@ -12,11 +12,10 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cmath>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <string>
@@ -24,9 +23,10 @@
 #include <vector>
 
 inline constexpr uint64_t max_chars_per_value{ 32 };
+inline constexpr uint64_t uint_test_count{ 200 };
 
 inline std::vector<char> json_buffer{};
-alignas(64) inline char value_buffer[128]{};
+inline std::vector<std::string> value_strings{};
 
 struct jsonifier_writer {
 	BNCH_SWT_HOST static char* write(char* out, const uint64_t value) noexcept {
@@ -55,12 +55,13 @@ template<typename writer_type> struct json_array_layout {
 	}
 };
 
-template<typename writer_type> struct single_buffer_layout {
+template<typename writer_type> struct string_layout {
 	BNCH_SWT_HOST static uint64_t impl(const std::vector<uint64_t>& values) {
 		uint64_t bytes{};
-		for (const uint64_t value: values) {
-			bytes += static_cast<uint64_t>(writer_type::write(value_buffer, value) - value_buffer);
-			benchmarksuite::do_not_optimize_away(value_buffer);
+		for (uint64_t x = 0; x < values.size(); ++x) {
+			char* const start{ value_strings[x].data() };
+			bytes += static_cast<uint64_t>(writer_type::write(start, values[x]) - start);
+			benchmarksuite::do_not_optimize_away(value_strings[x]);
 		}
 		return bytes;
 	}
@@ -97,30 +98,24 @@ template<template<typename> typename layout_type> struct champagne_lemire_auto {
 #endif
 
 struct dataset_loader {
-	static uint64_t shortest_digits(const double value) {
-		std::array<char, 64> text{};
-		const char* const end{ std::to_chars(text.data(), text.data() + text.size(), std::abs(value), std::chars_format::scientific).ptr };
-		uint64_t digits{};
-		for (const char* current{ text.data() }; current != end && *current != 'e'; ++current) {
-			if (*current != '.') {
-				digits = digits * 10 + static_cast<uint64_t>(*current - '0');
-			}
-		}
-		return digits;
-	}
-
-	static std::vector<uint64_t> impl(const std::string_view file_name) {
-		std::ifstream stream{ std::filesystem::path{ BNCH_SWT_FLOAT_CORPUS_DIR } / file_name };
+	static std::vector<uint64_t> impl() {
+		static constexpr std::string_view start_tag{ "[START]" };
+		static constexpr std::string_view end_tag{ "[END]" };
+		std::ifstream stream{ BNCH_SWT_UINT_TEST_PATH, std::ios::binary };
+		const std::string text{ std::istreambuf_iterator<char>{ stream }, std::istreambuf_iterator<char>{} };
 		std::vector<uint64_t> values{};
-		std::string line{};
-		while (std::getline(stream, line)) {
-			double value{};
-			if (std::from_chars(line.data(), line.data() + line.size(), value).ec == std::errc{} && std::isfinite(value)) {
-				values.emplace_back(shortest_digits(value));
+		for (uint64_t start{ text.find(start_tag) }; start != std::string::npos; start = text.find(start_tag, start)) {
+			start += start_tag.size();
+			const uint64_t end{ text.find(end_tag, start) };
+			uint64_t value{};
+			if (end == std::string::npos || std::from_chars(text.data() + start, text.data() + end, value).ptr != text.data() + end) {
+				std::cerr << "Malformed value in " << BNCH_SWT_UINT_TEST_PATH << std::endl;
+				std::exit(1);
 			}
+			values.emplace_back(value);
 		}
-		if (values.empty()) {
-			std::cerr << "No values loaded from " << file_name << std::endl;
+		if (values.size() != uint_test_count) {
+			std::cerr << "Expected " << uint_test_count << " values, found " << values.size() << std::endl;
 			std::exit(1);
 		}
 		return values;
@@ -154,13 +149,11 @@ template<typename writer_type> struct correctness_checker {
 		}
 	}
 
-	static void impl(const std::string_view name, const std::vector<std::vector<uint64_t>>& datasets) {
+	static void impl(const std::string_view name, const std::vector<uint64_t>& values) {
 		uint64_t checked{};
-		for (const auto& values: datasets) {
-			for (const uint64_t value: values) {
-				check(name, value);
-				++checked;
-			}
+		for (const uint64_t value: values) {
+			check(name, value);
+			++checked;
 		}
 		for (uint64_t power{ 1 };; power *= 10) {
 			check(name, power - 1);
@@ -180,7 +173,7 @@ template<typename writer_type> struct correctness_checker {
 	}
 };
 
-using stage_type = benchmarksuite::benchmark_stage<"vs-lemire-serialize", benchmarksuite::stage_config_data{ .max_time_in_s = 3, .include_non_converged_results = true }>;
+using stage_type = benchmarksuite::benchmark_stage<"vs-lemire-serialize", benchmarksuite::stage_config_data{ .max_iteration_count = 100000, .max_time_in_s = 5, .include_non_converged_results = true }>;
 
 template<benchmarksuite::string_literal test_name, template<typename> typename layout_type> struct test_runner {
 	static void impl(const std::vector<uint64_t>& values) {
@@ -195,37 +188,23 @@ template<benchmarksuite::string_literal test_name, template<typename> typename l
 	}
 };
 
-template<benchmarksuite::string_literal name> struct dataset_runner {
-	static void impl(const std::vector<uint64_t>& values) {
-		test_runner<name + " (JSON Array)", json_array_layout>::impl(values);
-		test_runner<name + " (Single Buffer)", single_buffer_layout>::impl(values);
-	}
-};
-
 int32_t main() {
-	static constexpr std::array<std::string_view, 4> file_names{ "canada.txt", "canada_short.txt", "mesh.txt", "marine_ik.txt" };
-	std::vector<std::vector<uint64_t>> datasets{};
-	uint64_t largest{};
-	for (const std::string_view file_name: file_names) {
-		datasets.emplace_back(dataset_loader::impl(file_name));
-		digit_histogram::print(file_name, datasets.back());
-		largest = std::max<uint64_t>(largest, datasets.back().size());
-	}
-	json_buffer.resize((largest + 2) * max_chars_per_value);
+	const std::vector<uint64_t> values{ dataset_loader::impl() };
+	digit_histogram::print("Uint64 Test", values);
+	json_buffer.resize((values.size() + 2) * max_chars_per_value);
+	value_strings.assign(values.size(), std::string(max_chars_per_value, '\0'));
 
-	correctness_checker<jsonifier_writer>::impl("jsonifier", datasets);
+	correctness_checker<jsonifier_writer>::impl("jsonifier", values);
 #if defined(CHAMPAGNE_LEMIRE_AVX512) && CHAMPAGNE_LEMIRE_AVX512
-	correctness_checker<homogeneous_writer>::impl("champagne-lemire (homogeneous)", datasets);
-	correctness_checker<heterogeneous_writer>::impl("champagne-lemire (heterogeneous)", datasets);
+	correctness_checker<homogeneous_writer>::impl("champagne-lemire (homogeneous)", values);
+	correctness_checker<heterogeneous_writer>::impl("champagne-lemire (heterogeneous)", values);
 #else
 	std::cout << "champagne-lemire: skipped, this build has no AVX-512 IFMA and VBMI" << std::endl;
 #endif
 
 	benchmarksuite::pin_for_benchmark();
-	dataset_runner<"Canada">::impl(datasets[0]);
-	dataset_runner<"Canada Short">::impl(datasets[1]);
-	dataset_runner<"Mesh">::impl(datasets[2]);
-	dataset_runner<"Marine IK">::impl(datasets[3]);
+	test_runner<"Uint64 Test (JSON Array)", json_array_layout>::impl(values);
+	test_runner<"Uint64 Test (Pre-Sized Strings)", string_layout>::impl(values);
 	std::cout << stage_type::get_all_results().to_csv() << std::endl;
 	return 0;
 }

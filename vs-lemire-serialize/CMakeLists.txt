@@ -45,7 +45,7 @@ endforeach()
 add_executable(vs-lemire-serialize main.cpp)
 target_compile_features(vs-lemire-serialize PRIVATE cxx_std_23)
 target_compile_definitions(vs-lemire-serialize PRIVATE
-    BNCH_SWT_FLOAT_CORPUS_DIR="${jsonifier_data_remote_SOURCE_DIR}/unit-tests/fast_float_corpus"
+    BNCH_SWT_UINT_TEST_PATH="${jsonifier_data_remote_SOURCE_DIR}/corpus-files/Uint64 Test.json"
 )
 set(BNCH_SWT_LEMIRE_ARCH native CACHE STRING "Value passed to -march")
 target_compile_options(vs-lemire-serialize PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-march=${BNCH_SWT_LEMIRE_ARCH}>)
