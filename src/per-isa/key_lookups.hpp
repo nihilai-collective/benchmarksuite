@@ -151,15 +151,23 @@ namespace key_lookups {
 		using lookup_type = per_isa_lookup<length>;
 	};
 
-	template<benchmarksuite::string_literal test_name, uint64_t length, uint64_t rotation, uint64_t position = 0> BNCH_SWT_NOINLINE void run_contenders(lookup_trace& trace) {
-		using contender_type = contender<(rotation + position) % contenderCount, length>;
-		stage_type::run_benchmark<test_name, contender_type::name, lookup_runner<typename contender_type::lookup_type>>(trace);
-		if constexpr (position + 1 < contenderCount) {
-			run_contenders<test_name, length, rotation, position + 1>(trace);
-		}
-	}
+	template<benchmarksuite::string_literal test_name, uint64_t length, uint64_t rotation, typename integer_sequence> struct contender_runner;
 
-	template<uint64_t length> struct timing_profile {
+	template<benchmarksuite::string_literal test_name, uint64_t length, uint64_t rotation, uint64_t... positions>
+	struct contender_runner<test_name, length, rotation, jsonifier::internal::integer_sequence<positions...>> {
+		BNCH_SWT_NOINLINE static void impl(lookup_trace& trace) {
+			(run_contender<contender<(rotation + positions) % contenderCount, length>>(trace), ...);
+		}
+
+	  protected:
+		template<typename contender_type> BNCH_SWT_NOINLINE static void run_contender(lookup_trace& trace) {
+			stage_type::run_benchmark<test_name, contender_type::name, lookup_runner<typename contender_type::lookup_type>>(trace);
+		}
+	};
+
+	template<uint64_t length, typename integer_sequence> struct timing_profile;
+
+	template<uint64_t length, uint64_t... indices> struct timing_profile<length, jsonifier::internal::integer_sequence<indices...>> {
 		std::array<std::vector<double>, contenderCount> timings{};
 
 		template<uint64_t index> BNCH_SWT_NOINLINE void record(lookup_trace& trace) {
@@ -198,7 +206,12 @@ namespace key_lookups {
 			}
 		}
 
-		template<uint64_t index = 0> BNCH_SWT_NOINLINE void print(const std::string_view test_name) {
+		BNCH_SWT_NOINLINE void print(const std::string_view test_name) {
+			(print_contender<indices>(test_name), ...);
+		}
+
+	  protected:
+		template<uint64_t index> BNCH_SWT_NOINLINE void print_contender(const std::string_view test_name) {
 			std::vector<double>& values{ timings[index] };
 			std::sort(values.begin(), values.end());
 			const double median{ values[values.size() / 2] };
@@ -206,9 +219,6 @@ namespace key_lookups {
 			const double slow_share{ static_cast<double>(values.end() - slow_begin) * 100.0 / static_cast<double>(values.size()) };
 			std::cout << "timing " << test_name << " " << contender<index, length>::name.operator std::string_view() << ": fastest " << values.front() << " ns, median " << median
 					  << " ns, p90 " << values[values.size() * 9 / 10] << " ns, slower than 1.5x median " << slow_share << "%" << std::endl;
-			if constexpr (index + 1 < contenderCount) {
-				print<index + 1>(test_name);
-			}
 		}
 	};
 
@@ -224,9 +234,10 @@ namespace key_lookups {
 		if (failure_count != 0) {
 			return false;
 		}
-		run_contenders<test_name, length, rotation>(trace);
+		using sequence_type = jsonifier::internal::make_integer_sequence<contenderCount>;
+		contender_runner<test_name, length, rotation, sequence_type>::impl(trace);
 		std::cout << stage_type::get_test_results(test_name.operator std::string_view()).to_markdown() << std::endl;
-		timing_profile<length> profile{};
+		timing_profile<length, sequence_type> profile{};
 		profile.record_rotated(trace);
 		profile.print(test_name.operator std::string_view());
 		return true;
