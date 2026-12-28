@@ -23,12 +23,13 @@
 #include <array>
 #include <bit>
 #include "stage_config.hpp"
+#include "bool_literals.hpp"
 #include "literals.hpp"
 
 namespace key_compares {
 
 	static constexpr uint64_t comparesPerRun{ 4096 };
-	static constexpr uint64_t contenderCount{ 4 };
+	static constexpr uint64_t contenderCount{ 5 };
 	static constexpr uint64_t timingRounds{ 32 };
 	static constexpr uint64_t timingsPerRound{ 128 };
 
@@ -66,6 +67,11 @@ namespace key_compares {
 	template<> struct contender<3> {
 		static constexpr benchmarksuite::string_literal name{ "jsonifier-windowed" };
 		template<auto string> using compare_type = per_isa::windowed_literal<string>;
+	};
+
+	template<> struct contender<4> {
+		static constexpr benchmarksuite::string_literal name{ "jsonifier-bool" };
+		template<auto string> using compare_type = per_isa::bool_literal<string>;
 	};
 
 	struct compare_trace {
@@ -206,6 +212,7 @@ namespace key_compares {
 				(recordWhen<indices>(trace, round + 1), ...);
 				(recordWhen<indices>(trace, round + 2), ...);
 				(recordWhen<indices>(trace, round + 3), ...);
+				(recordWhen<indices>(trace, round + 4), ...);
 			}
 			(print<indices>(), ...);
 			return true;
