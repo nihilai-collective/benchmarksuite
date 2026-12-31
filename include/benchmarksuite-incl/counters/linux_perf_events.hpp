@@ -16,14 +16,7 @@ namespace benchmarksuite::internal {
 
 	class linux_events {
 	  public:
-		std::optional<uint64_t> cache_references_val{};
-		std::optional<uint64_t> branch_misses_val{};
-		std::optional<uint64_t> instructions_val{};
-		std::optional<uint64_t> cache_misses_val{};
-		std::optional<uint64_t> branches_val{};
-		std::optional<uint64_t> cycles_val{};
-
-		BNCH_SWT_HOST explicit linux_events() : working(true) {
+		BNCH_SWT_HOST explicit linux_events() noexcept : working(true) {
 			perf_event_attr attribs{};
 			attribs.type		   = PERF_TYPE_HARDWARE;
 			attribs.size		   = sizeof(attribs);
@@ -40,6 +33,9 @@ namespace benchmarksuite::internal {
 			int32_t group = -1;
 			for (uint32_t orig_index = 0; orig_index < config_arrray.size(); ++orig_index) {
 				attribs.config = static_cast<long long unsigned int>(config_arrray[orig_index]);
+				if (is_cache_event(config_arrray[orig_index]) && !cache_event_counts(attribs)) {
+					continue;
+				}
 				int32_t _fd	   = static_cast<int32_t>(syscall(__NR_perf_event_open, &attribs, pid, cpu, group, flags));
 				if (_fd == -1) {
 					continue;
@@ -59,25 +55,7 @@ namespace benchmarksuite::internal {
 			}
 		}
 
-		BNCH_SWT_HOST ~linux_events() {
-			if (fd != -1) {
-				close(fd);
-			}
-		}
-
-		BNCH_SWT_HOST void start() {
-			if (fd != -1) {
-				if (ioctl(fd, PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP) == -1) {
-					report_error("ioctl(PERF_EVENT_IOC_RESET)");
-				}
-
-				if (ioctl(fd, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP) == -1) {
-					report_error("ioctl(PERF_EVENT_IOC_ENABLE)");
-				}
-			}
-		}
-
-		BNCH_SWT_HOST void end() {
+		BNCH_SWT_HOST void end() noexcept {
 			const uint64_t read_count = num_events * 2 + 1;
 
 			if (fd != -1) {
@@ -122,42 +100,105 @@ namespace benchmarksuite::internal {
 			}
 		}
 
-		BNCH_SWT_HOST bool is_working() {
+		BNCH_SWT_HOST void start() noexcept {
+			if (fd != -1) {
+				if (ioctl(fd, PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP) == -1) {
+					report_error("ioctl(PERF_EVENT_IOC_RESET)");
+				}
+
+				if (ioctl(fd, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP) == -1) {
+					report_error("ioctl(PERF_EVENT_IOC_ENABLE)");
+				}
+			}
+		}
+
+		BNCH_SWT_HOST uint64_t event_count() const noexcept {
+			return num_events;
+		}
+
+		BNCH_SWT_HOST bool is_working() const noexcept {
 			return working;
 		}
 
-		BNCH_SWT_HOST uint64_t event_count() {
-			return num_events;
+		BNCH_SWT_HOST ~linux_events() noexcept {
+			if (fd != -1) {
+				close(fd);
+			}
 		}
+
+		std::optional<uint64_t> cache_references_val{};
+		std::optional<uint64_t> branch_misses_val{};
+		std::optional<uint64_t> instructions_val{};
+		std::optional<uint64_t> cache_misses_val{};
+		std::optional<uint64_t> branches_val{};
+		std::optional<uint64_t> cycles_val{};
 
 	  protected:
 		static constexpr uint64_t max_events{ 6 };
 
-		std::array<uint64_t, max_events * 2 + 1> temp_result_vec{};
-		std::array<uint32_t, max_events> present_indices{};
-		std::array<uint64_t, max_events> ids{};
-		uint64_t num_events{};
-		int32_t fd{ -1 };
-		bool working{};
-
 		static constexpr std::array<perf_hw_id, max_events> config_arrray{ { PERF_COUNT_HW_CPU_CYCLES, PERF_COUNT_HW_INSTRUCTIONS, PERF_COUNT_HW_BRANCH_INSTRUCTIONS,
 			PERF_COUNT_HW_BRANCH_MISSES, PERF_COUNT_HW_CACHE_REFERENCES, PERF_COUNT_HW_CACHE_MISSES } };
 
-		BNCH_SWT_HOST void report_error(std::string_view error) {
+		static constexpr uint64_t probe_line_size{ 64 };
+		static constexpr uint64_t probe_lines{ 64 };
+		static constexpr uint64_t probe_rounds{ 16 };
+
+		BNCH_SWT_HOST static bool is_cache_event(perf_hw_id event) noexcept {
+			return event == PERF_COUNT_HW_CACHE_REFERENCES || event == PERF_COUNT_HW_CACHE_MISSES;
+		}
+
+		BNCH_SWT_HOST static void miss_every_cache() noexcept {
+			alignas(probe_line_size) std::array<uint8_t, probe_line_size * probe_lines> buffer{};
+			const volatile uint8_t* const lines = buffer.data();
+			for (uint64_t round = 0; round < probe_rounds; ++round) {
+				for (uint64_t i = 0; i < buffer.size(); i += probe_line_size) {
+					_mm_clflush(buffer.data() + i);
+				}
+				_mm_mfence();
+				for (uint64_t i = 0; i < buffer.size(); i += probe_line_size) {
+					static_cast<void>(lines[i]);
+				}
+				_mm_mfence();
+			}
+		}
+
+		BNCH_SWT_HOST static bool cache_event_counts(perf_event_attr attribs) noexcept {
+			attribs.read_format	   = PERF_FORMAT_TOTAL_TIME_RUNNING;
+			const int32_t probe_fd = static_cast<int32_t>(syscall(__NR_perf_event_open, &attribs, 0, -1, -1, 0UL));
+			if (probe_fd == -1) {
+				return true;
+			}
+			std::array<uint64_t, 2> count_and_time_running{};
+			ioctl(probe_fd, PERF_EVENT_IOC_ENABLE, 0);
+			miss_every_cache();
+			ioctl(probe_fd, PERF_EVENT_IOC_DISABLE, 0);
+			const bool was_read = read(probe_fd, count_and_time_running.data(), sizeof(count_and_time_running)) == static_cast<ssize_t>(sizeof(count_and_time_running));
+			close(probe_fd);
+			return !was_read || count_and_time_running[1] == 0 || count_and_time_running[0] > 0;
+		}
+
+		BNCH_SWT_HOST void report_error(std::string_view error) noexcept {
 			if (working) {
 				std::cerr << "Error: " << error << std::endl;
 				working = false;
 			}
 		}
+
+		std::array<uint64_t, max_events * 2 + 1> temp_result_vec{};
+		std::array<uint64_t, max_events> ids{};
+		uint64_t num_events{};
+		std::array<uint32_t, max_events> present_indices{};
+		int32_t fd{ -1 };
+		bool working{};
 	};
 
-	BNCH_SWT_HOST static uint64_t rdtsc() {
+	BNCH_SWT_HOST uint64_t rdtsc() noexcept {
 		uint32_t a, d;
 		__asm__ volatile("rdtsc" : "=a"(a), "=d"(d));
 		return static_cast<unsigned long>(a) | (static_cast<unsigned long>(d) << 32);
 	}
 
-	BNCH_SWT_HOST linux_events& get_thread_linux_events() {
+	BNCH_SWT_HOST linux_events& get_thread_linux_events() noexcept {
 		static thread_local linux_events* linux_events_val{ new linux_events{} };
 		return *linux_events_val;
 	}
