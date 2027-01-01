@@ -344,7 +344,11 @@ namespace benchmarksuite {
 
 			BNCH_SWT_HOST static void write_md_header(std::ostream& ss, bool include_cycles_per_byte, bool include_instructions_per_byte, bool include_branches_per_byte,
 				bool include_branch_misses_per_byte, bool include_cache_references_per_byte, bool include_cache_misses_per_byte, bool include_converged = false) noexcept {
-				ss << "| Library | Throughput (MiB/s) | RSE (%) | Window Duration | File Size (Bytes) | Window Samples (k) | Variance | Latency / Run (ns) | Mean Convergence (%)";
+				ss << "| Library | Position";
+				if (include_converged) {
+					ss << " | Converged";
+				}
+				ss << " | Throughput (MiB/s) | Latency / Run (ns) | RSE (%) | Mean Convergence (%) | Variance";
 				if (include_cycles_per_byte) {
 					ss << " | Cycles/Byte";
 				}
@@ -363,11 +367,7 @@ namespace benchmarksuite {
 				if (include_cache_misses_per_byte) {
 					ss << " | Cache Misses/Byte";
 				}
-				ss << " | Position";
-				if (include_converged) {
-					ss << " | Converged";
-				}
-				ss << " |";
+				ss << " | Window Samples | Total Run Time | File Size (Bytes) |";
 			}
 
 			BNCH_SWT_HOST static std::string md_header_row(bool include_cycles_per_byte, bool include_instructions_per_byte = false, bool include_branches_per_byte = false,
@@ -406,7 +406,11 @@ namespace benchmarksuite {
 
 			BNCH_SWT_HOST static void write_csv_header(std::ostream& ss, bool include_cycles_per_byte, bool include_instructions_per_byte, bool include_branches_per_byte,
 				bool include_branch_misses_per_byte, bool include_cache_references_per_byte, bool include_cache_misses_per_byte, bool include_converged = false) noexcept {
-				ss << "Library,Throughput (MiB/s),RSE (%),Window Duration,File Size (Bytes),Window Samples (k),Variance,Latency / Run (ns),Mean Convergence (%)";
+				ss << "Library,Position";
+				if (include_converged) {
+					ss << ",Converged";
+				}
+				ss << ",Throughput (MiB/s),Latency / Run (ns),RSE (%),Mean Convergence (%),Variance";
 				if (include_cycles_per_byte) {
 					ss << ",Cycles/Byte";
 				}
@@ -425,30 +429,13 @@ namespace benchmarksuite {
 				if (include_cache_misses_per_byte) {
 					ss << ",Cache Misses/Byte";
 				}
-				ss << ",Position";
-				if (include_converged) {
-					ss << ",Converged";
-				}
+				ss << ",Window Samples,Total Run Time,File Size (Bytes)";
 			}
 
 			BNCH_SWT_HOST static void write_csv_line(std::ostream& ss, const library_completion_data& r, bool include_cycles_per_byte, bool include_instructions_per_byte,
 				bool include_branches_per_byte, bool include_branch_misses_per_byte, bool include_cache_references_per_byte, bool include_cache_misses_per_byte,
 				bool include_converged = false) noexcept {
 				ss << r.name;
-				ss << ',' << r.final_throughput;
-				ss << ',' << r.final_rse;
-				ss << ',' << r.final_ms_spent;
-				ss << ',' << r.bytes_processed;
-				ss << ',' << r.final_sample_size;
-				ss << ',' << r.final_variance;
-				ss << ',' << r.final_mean;
-				ss << ',' << r.final_mean_drift;
-				write_optional_cell(ss, ",", include_cycles_per_byte, r.final_cycles_per_byte);
-				write_optional_cell(ss, ",", include_instructions_per_byte, r.final_instructions_per_byte);
-				write_optional_cell(ss, ",", include_branches_per_byte, r.final_branches_per_byte);
-				write_optional_cell(ss, ",", include_branch_misses_per_byte, r.final_branch_misses_per_byte);
-				write_optional_cell(ss, ",", include_cache_references_per_byte, r.final_cache_references_per_byte);
-				write_optional_cell(ss, ",", include_cache_misses_per_byte, r.final_cache_misses_per_byte);
 				switch (static_cast<uint64_t>(r.position_type_val)) {
 					case static_cast<uint64_t>(position_type::win): {
 						ss << ",Win";
@@ -473,6 +460,20 @@ namespace benchmarksuite {
 				if (include_converged) {
 					ss << (r.converged ? ",true" : ",false");
 				}
+				ss << ',' << r.final_throughput;
+				ss << ',' << r.final_mean;
+				ss << ',' << r.final_rse;
+				ss << ',' << r.final_mean_drift;
+				ss << ',' << r.final_variance;
+				write_optional_cell(ss, ",", include_cycles_per_byte, r.final_cycles_per_byte);
+				write_optional_cell(ss, ",", include_instructions_per_byte, r.final_instructions_per_byte);
+				write_optional_cell(ss, ",", include_branches_per_byte, r.final_branches_per_byte);
+				write_optional_cell(ss, ",", include_branch_misses_per_byte, r.final_branch_misses_per_byte);
+				write_optional_cell(ss, ",", include_cache_references_per_byte, r.final_cache_references_per_byte);
+				write_optional_cell(ss, ",", include_cache_misses_per_byte, r.final_cache_misses_per_byte);
+				ss << ',' << r.final_sample_size;
+				ss << ',' << r.final_ms_spent;
+				ss << ',' << r.bytes_processed;
 				ss << '\n';
 			}
 
@@ -503,20 +504,6 @@ namespace benchmarksuite {
 				if (!r.converged) {
 					ss << " DID NOT CONVERGE";
 				}
-				ss << " | " << r.final_throughput;
-				ss << " | " << r.final_rse;
-				ss << " | " << r.final_ms_spent;
-				ss << " | " << r.bytes_processed;
-				ss << " | " << r.final_sample_size;
-				ss << " | " << r.final_variance;
-				ss << " | " << r.final_mean;
-				ss << " | " << r.final_mean_drift;
-				write_optional_cell(ss, " | ", include_cycles_per_byte, r.final_cycles_per_byte);
-				write_optional_cell(ss, " | ", include_instructions_per_byte, r.final_instructions_per_byte);
-				write_optional_cell(ss, " | ", include_branches_per_byte, r.final_branches_per_byte);
-				write_optional_cell(ss, " | ", include_branch_misses_per_byte, r.final_branch_misses_per_byte);
-				write_optional_cell(ss, " | ", include_cache_references_per_byte, r.final_cache_references_per_byte);
-				write_optional_cell(ss, " | ", include_cache_misses_per_byte, r.final_cache_misses_per_byte);
 				if (r.converged) {
 					ss << " | " << r.position;
 				} else {
@@ -545,6 +532,20 @@ namespace benchmarksuite {
 				if (include_converged) {
 					ss << (r.converged ? " | true" : " | false");
 				}
+				ss << " | " << r.final_throughput;
+				ss << " | " << r.final_mean;
+				ss << " | " << r.final_rse;
+				ss << " | " << r.final_mean_drift;
+				ss << " | " << r.final_variance;
+				write_optional_cell(ss, " | ", include_cycles_per_byte, r.final_cycles_per_byte);
+				write_optional_cell(ss, " | ", include_instructions_per_byte, r.final_instructions_per_byte);
+				write_optional_cell(ss, " | ", include_branches_per_byte, r.final_branches_per_byte);
+				write_optional_cell(ss, " | ", include_branch_misses_per_byte, r.final_branch_misses_per_byte);
+				write_optional_cell(ss, " | ", include_cache_references_per_byte, r.final_cache_references_per_byte);
+				write_optional_cell(ss, " | ", include_cache_misses_per_byte, r.final_cache_misses_per_byte);
+				ss << " | " << r.final_sample_size;
+				ss << " | " << r.final_ms_spent;
+				ss << " | " << r.bytes_processed;
 				ss << " |\n";
 			}
 
